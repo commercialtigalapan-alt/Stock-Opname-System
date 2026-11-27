@@ -30,7 +30,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user']);
+const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -692,19 +692,51 @@ async function showSchedule(){
   <div class="toolbar-right"><select class="input select" data-change="sch-filter">${storeOptions(sc.store,true)}</select>
    ${btn('+ Partial SO','b-open','outline',{type:'PARTIAL'})}${btn('+ Grand SO','b-open','primary',{type:'GRAND'})}</div></div>
  <div class="card filter-card">${rangeControlHTML('sch',sc.range)}</div>
- <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. SO yang sudah APPROVED tampil sesuai rentang tanggal yang dipilih.':'Jadwal SO toko Anda. Buat, ubah, atau hapus jadwal yang belum diproses, lalu klik Proses untuk memulai SO.'}</div>
+ <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. SO yang sudah APPROVED tampil sesuai rentang tanggal yang dipilih.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
-   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
   </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('month-folder')&&d.dataset.mkey){state.exp.months=state.exp.months||{};state.exp.months[d.dataset.mkey]=d.open}},true);
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('month-folder')&&d.dataset.mfkey){state.mf=state.mf||{};state.mf[d.dataset.mfkey]=d.open}},true);
 CHG['sch-filter']=async el=>{state.sch.store=el.value;await showSchedule()};
+// v46: jadwal adalah snapshot. Jika sebagian item berubah eligible/inventory,
+// minta persetujuan pengguna untuk menyaring item tak valid, lalu START atomik.
+// Tidak membuka item terkunci, membuat jadwal baru, atau menghapus histori.
+async function startScheduledSafely(cycleId,storeCode){
+ let d;
+ try{d=await rpc('schedule_check',{p_cycle:cycleId})}
+ catch(err){
+  if(/schedule_check|schema cache|could not find the function/i.test(err.message||''))
+   throw Error('SQL migrasi 044 belum tersedia di Supabase. Jalankan SQL 044 sebelum memproses jadwal.');
+  throw err;
+ }
+ if(storeCode&&d?.store_code!==storeCode)throw Error('Toko jadwal tidak cocok dengan toko yang sedang dibuka. Refresh daftar.');
+ const total=Number(d?.requested_count)||0,ready=Number(d?.ready_count)||0;
+ const removed=Number(d?.removed_count)||0;
+ const detail=[];
+ if(Number(d?.locked_count))detail.push(`${n(d.locked_count)} terkunci / putaran berubah`);
+ if(Number(d?.missing_count))detail.push(`${n(d.missing_count)} tidak ada di inventory`);
+ if(Number(d?.active_count))detail.push(`${n(d.active_count)} masih dalam SO lain`);
+ if(Number(d?.scope_changed_count))detail.push(`${n(d.scope_changed_count)} tidak sesuai kategori/tim`);
+ if(!ready){
+  alert(`Jadwal belum dapat dimulai. Dari ${n(total)} item, tidak ada yang masih bisa di-SO.${detail.length?'\nPenyebab: '+detail.join(', ')+'.':''}\n\nJadwal tidak dihapus dan rasio tidak diubah. Silakan Edit untuk memilih ulang item yang memenuhi syarat.`);
+  return {started:false,needsEdit:true};
+ }
+ const message=removed
+  ?`Jadwal semula: ${n(total)} item.\nBisa diproses sekarang: ${n(ready)} item.\nTidak dapat dimasukkan: ${n(removed)} item (${detail.join(', ')}).\n\nLanjutkan dengan ${n(ready)} item yang valid? Item lain dikeluarkan dari jadwal ini dan perubahan dicatat di Audit. SO lama tidak diubah.`
+  :`Mulai SO dengan ${n(ready)} item? Stok sistem diambil dari inventory saat ini.`;
+ if(!confirm(message))return {started:false,needsEdit:false};
+ const out=await rpc('start_cycle_checked',{p_cycle:cycleId,p_signature:d.signature});
+ if(!out?.cycle_id)throw Error('Server belum mengonfirmasi SO dimulai. Periksa status jadwal sebelum mengulangi.');
+ toast(removed?`SO dimulai: ${n(out.started_count)} item. ${n(out.excluded_count)} item tak valid tidak dimasukkan.`:'SO dimulai. Lanjutkan Counting.');
+ return {started:true,out};
+}
 ACT['sch-start']=async el=>{
- if(!confirm('Mulai SO sekarang? Stok sistem diambil dari inventory saat ini.'))return;
- await rpc('start_cycle',{p_cycle:el.dataset.id});toast('SO dimulai. Lanjutkan menghitung di SO Counting.');
+ const result=await startScheduledSafely(el.dataset.id,el.dataset.store);
+ if(!result.started){if(result.needsEdit){const r=state.sch.rows.find(x=>x.id===el.dataset.id);if(r)openBuilder(null,r)}return}
  state.store=el.dataset.store;state.count.cycle=el.dataset.id;state.count.open=true;state.count.offset=0;state.count.search='';state.count.filter='ALL';state.count.team='';state.page='count';await refreshDashboard();await render();
 };
 ACT['sch-edit']=async el=>{const r=state.sch.rows.find(x=>x.id===el.dataset.id);if(!r)throw Error('Jadwal tidak ditemukan. Muat ulang halaman.');openBuilder(null,r)};
@@ -1099,7 +1131,16 @@ function countStart(s){
  $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div class="card stack"><div class="note info">${s?.status==='SCHEDULED'?`SO terjadwal${s.planned_date?' pada '+fmtDate(s.planned_date):''}. Klik Proses untuk memulai SO.`:'Belum ada SO untuk toko ini. Pastikan inventory sudah di-upload.'}</div>${s?.status==='SCHEDULED'||!s?.cycle_id?btn('▶ Proses / Mulai SO','start-so','primary'):''}</div>`;
  mountUpPanel(keepUp,s);
 }
-ACT['start-so']=async()=>{if(!confirm('Mulai SO sekarang? Stok sistem diambil dari inventory saat ini.'))return;if(state.count.cycle)await rpc('start_cycle',{p_cycle:state.count.cycle});else await rpc('start',{p_store:state.store});toast('SO berhasil dimulai');state.count.open=true;await refreshDashboard();await render()};
+ACT['start-so']=async()=>{
+ if(state.count.cycle){
+  const result=await startScheduledSafely(state.count.cycle,state.store);
+  if(!result.started){if(result.needsEdit){state.page='schedule';state.sch.store=state.store;await showSchedule();const r=state.sch.rows.find(x=>x.id===state.count.cycle);if(r)openBuilder(null,r)}return}
+ }else{
+  if(!confirm('Mulai SO sekarang? Stok sistem diambil dari inventory saat ini.'))return;
+  await rpc('start',{p_store:state.store});toast('SO berhasil dimulai');
+ }
+ state.count.open=true;await refreshDashboard();await render();
+};
 ACT['count-back']=async()=>{state.count.open=false;state.count.search='';state.count.offset=0;await render()};
 ACT['count-open']=async el=>{state.store=el.dataset.store;state.count.cycle=el.dataset.cycle||null;state.count.open=true;state.count.offset=0;state.count.search='';state.count.filter='ALL';state.count.team='';state.page='count';await render()};
 async function showCountList(){
