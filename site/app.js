@@ -770,6 +770,13 @@ function ruleOf(scope,stats){
  return{categories,colors,skus:[...scope.skus]};
 }
 const isEmptyRule=r=>!r.categories.length&&!r.skus.length;
+// v48: Partial otomatis memilih semua kategori toko, server hanya memasukkan
+// item yang eligible (rasio terendah toko) ke scope_skus saat Create/Preview.
+function autoPendingRule(b){
+ if(b.type==='GRAND')return {};
+ return {categories:(b.catList||[]).map(x=>x.category).filter(Boolean),colors:{},skus:[]};
+}
+
 function ownerScope(b,owner){return owner==='main'?b.scope:b.teams[Number(owner)]?.scope}
 function teamsPayload(b){return b.teams.map(t=>({name:(t.name||'').trim()||'Tim',rule:ruleOf(t.scope,b.stats)}))}
 function openBuilder(type,cycle){
@@ -781,9 +788,8 @@ function openBuilder(type,cycle){
   b.teams=(cycle.team_map||[]).map(t=>({name:t.name,scope:scopeFromRule(t.rule)}));
   b.scopeMode=b.teams.length?'TEAMS':(cycle.scope_rule?'SCOPE':'ALL');
  }else{
-  b.scopeMode=b.type==='PARTIAL'?'SCOPE':'ALL';
+  b.scopeMode='ALL'; // v48: Grand dan Partial otomatis merujuk sisa putaran SO toko
  }
- if(b.type==='PARTIAL'&&b.scopeMode==='ALL')b.scopeMode='SCOPE';
  state.builder=b;
  const ov=document.createElement('div');ov.id='builder';ov.className='modal-bg';
  ov.innerHTML=`<div class="modal">
@@ -810,8 +816,7 @@ function openBuilder(type,cycle){
 }
 function closeBuilder(){document.getElementById('builder')?.remove();state.builder=null}
 ACT['b-close']=()=>closeBuilder();
-ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;if(b.type==='PARTIAL'&&b.scopeMode==='ALL')b.scopeMode='SCOPE';
- $$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
+ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
 ACT['b-mode']=async el=>{const b=state.builder;if(!b)return;b.scopeMode=el.dataset.v;if(b.scopeMode==='TEAMS'&&!b.teams.length)b.teams.push({name:'POS 1',scope:newScope()});await renderScope()};
 CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';await renderScope()};
 CHG['b-field']=()=>schedulePreview();
@@ -827,7 +832,7 @@ async function ensureStats(b,cats){
    if(b.store!==store||b.stats!==stats)return;
    try{
     const response=await rpc('color_stats',{p_store:store,p_category:c});
-    if(response.length&&response[0].version<40)throw Error('Perbarui SQL 037 agar status warna dan item akurat.');
+    if(response.length&&Number(response[0].version)<48)throw Error('Jalankan SQL 046 (v48) agar status warna sesuai prioritas rasio seluruh toko.');
     const list=response.slice().sort((x,y)=>y.sku_count-x.sku_count||x.color.localeCompare(y.color));
     if(b.store===store&&b.stats===stats){stats.set(c,list);b.statsErrors?.delete(c)}
    }catch(ex){
@@ -863,7 +868,9 @@ function colorPanelHTML(owner,cat,set,list){
    const hex=colorHex(x.color),dk=isDarkHex(hex);
    const style=dk?`background:${hex};border-color:${hex}`:`background:linear-gradient(90deg,${hex}40,${hex}14);border-color:${hex}88`;
    const historyReview=Number(x.history_review_count??0),ratioGap=Number(x.ratio_gap_count??0);
-   const note=(historyReview?`<span class="crow-review" title="Riwayat terarsip/belum dapat diverifikasi: audit sebelum mengubah rasio">Perlu verifikasi: ${n(historyReview)}</span>`:'')+(ratioGap?`<span class="crow-review crow-reconciled" title="Rasio tampil dikoreksi secara logis dari detail SO yang lengkap; data historis tidak diubah">Rekonsiliasi: ${n(ratioGap)}</span>`:'');
+   const repeatReady=!!x.ready_next_round && elig>0;
+   const roundLabel=repeatReady?`<span class="crow-round" title="Rasio seluruh toko sudah memenuhi putaran sebelumnya; warna ini dapat SO ulang">Siap SO ulang · putaran ${n(x.next_round)}</span>`:'';
+   const note=roundLabel+(historyReview?`<span class="crow-review" title="Riwayat terarsip/belum dapat diverifikasi: audit sebelum mengubah rasio">Perlu verifikasi: ${n(historyReview)}</span>`:'')+(ratioGap?`<span class="crow-review crow-reconciled" title="Rasio tampil dikoreksi secara logis dari detail SO yang lengkap; data historis tidak diubah">Rekonsiliasi: ${n(ratioGap)}</span>`:'');
    return `<label class="crow ${checked?'on':''} ${dk?'dk':''} ${canSelect?'':'crow-locked'}" style="${style}"><span class="crow-top"><input type="checkbox" data-change="b-color" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}" value="${escapeHTML(x.color)}" ${checked?'checked':''} ${canSelect?'':'disabled'} /><span class="cname">${escapeHTML(x.color)}</span></span><span class="crow-bot"><small>${n(elig)} bisa di-SO${locked>0?` · ${n(locked)} terkunci`:''}</small><em>${n(x.belum_count??0)} belum hitung fisik · ${n(x.sudah_count??0)} pernah SO${Number(x.skipped_count??0)>0?` · ${n(x.skipped_count)} dilewati`:''}</em>${note}</span></label>`
  }).join('')}</div></div>`;
 }
@@ -913,7 +920,7 @@ function updateCatSummary(){
 }
 async function renderScope(){
  const b=state.builder;if(!b)return;const box=$('#bScope');if(!box)return;
- const modes=b.type==='GRAND'?[['ALL','Seluruh Item'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']]:[['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
+ const modes=[['ALL','Otomatis: Sisa SO'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
  if(!modes.some(m=>m[0]===b.scopeMode))b.scopeMode=modes[0][0];
  if(!b.catList){b.catList=await rpc('categories',{p_store:b.store})}
  if(state.builder!==b)return;
@@ -925,17 +932,17 @@ async function renderScope(){
  const modeSeg=`<div class="field"><span>Cara SO *</span><div class="seg">${modes.map(([v,l])=>`<button class="${b.scopeMode===v?'on':''}" data-act="b-mode" data-v="${v}">${l}</button>`).join('')}</div></div>`;
  let body='';
  if(b.scopeMode==='ALL'){
-  body=`<div class="scope-box"><b>Scope: seluruh item yang eligible di toko</b><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
+  body=`<div class="scope-box"><b>Otomatis: hanya item yang masih wajib SO pada putaran toko</b><p class="small muted">Item yang rasionya sudah lebih tinggi tidak dimasukkan ke jadwal selama masih ada item tertinggal di toko. Jika seluruh item telah menyelesaikan putaran, putaran berikutnya tersedia otomatis. Untuk memilih sebagian, buka Category &amp; Warna atau Bagi per Tim/POS.</p><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
  }else if(b.scopeMode==='SCOPE'){
   body=`<div class="scope-box">
     <div class="scope-head"><b>Category & Warna</b>
-     <span class="cp-actions"><button class="link-btn" data-act="b-cat-all">Pilih semua category</button><button class="link-btn muted-link" data-act="b-cat-clear">Kosongkan semua</button></span></div>
-    <p class="small muted">Centang category, lalu pilih warna satu per satu. Gunakan "Kosongkan" untuk mulai dari nol. Warna dengan item terbanyak tampil paling atas.</p>
+     <span class="cp-actions"><button class="link-btn" data-act="b-cat-all">Pilih otomatis yang belum SO</button><button class="link-btn muted-link" data-act="b-cat-clear">Kosongkan semua</button></span></div>
+    <p class="small muted">Centang category, lalu pilih warna satu per satu. Gunakan "Kosongkan" untuk mulai dari nol. Warna dengan item terbanyak tampil paling atas. Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.</p>
     <div class="small" id="catSum"></div>
     <div class="cat-grid">${catBlocksHTML(b,'main',b.scope)}</div>
     <div class="scope-head"><b>Item manual (opsional)</b></div>
     <div class="sku-cloud" id="bSkuChips"></div>
-    <input id="bSearch" class="input" value="${escapeHTML(b.skuQ)}" placeholder="Cari nama produk, lalu Enter" data-change="b-search"/>
+    <input id="bSearch" class="input" value="${escapeHTML(b.skuQ)}" placeholder="Cari item yang belum menyelesaikan putaran, lalu Enter" data-change="b-search"/>
     <div id="bSkuList" class="sku-list"></div>
     <div class="small muted">Item manual dipilih: <b id="bSkuCount">${b.scope.skus.size}</b></div>
    </div>`;
@@ -979,7 +986,7 @@ CHG['b-sku']=el=>{const b=state.builder;if(!b)return;el.checked?b.scope.skus.add
 ACT['b-sku-del']=async el=>{const b=state.builder;if(!b)return;b.scope.skus.delete(el.dataset.sku);drawSkuChips();updateCatSummary();const cb=$$('#bSkuList input').find(x=>x.value===el.dataset.sku);if(cb)cb.checked=false;schedulePreview()};
 CHG['b-search']=async el=>{
  const b=state.builder;if(!b)return;b.skuQ=el.value.trim();
- const d=await rpc('sku_coverage',{p_store:b.store,p_filter:'ALL',p_search:b.skuQ,p_offset:0,p_limit:50});
+ const d=await rpc('sku_coverage',{p_store:b.store,p_filter:'DIPILIH',p_search:b.skuQ,p_offset:0,p_limit:50});
  if(d.version<40)throw Error('Migrasi pemilihan item belum aktif.');
  const box=$('#bSkuList');if(!box||state.builder!==b)return;
  box.innerHTML=(d.items||[]).map(x=>{const sel=b.scope.skus.has(x.sku);const dis=!x.eligible&&!sel;
@@ -1004,20 +1011,21 @@ async function updatePreview(){
   }else if(b.scopeMode==='SCOPE'){
    info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:ruleOf(b.scope,b.stats)});
   }else{
-   info=await rpc('scope_preview',{p_store:store,p_type:'GRAND',p_rule:{}});
+   info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:autoPendingRule(b)});
   }
  }catch(ex){err=ex.message}
  if(state.builder!==b||seq!==b.previewSeq||!$('#bPreview'))return;
  b.previewResult={store,mode:b.scopeMode,count:Number(info.count)||0,error:err};
  if(teamRes){teamRes.teams.forEach((t,i)=>{const el=$('#tc'+i);if(el)el.textContent=`${n(t.count)} item`})}
- const desc=b.scopeMode==='ALL'?'Seluruh item yang eligible':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} Item manual`:`${n(b.teams.length)} tim/POS`;
+ const desc=b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} Item manual`:`${n(b.teams.length)} tim/POS`;
  $('#bPreview').innerHTML=`<div class="prev">
    <div class="prev-stats"><div><small>Toko</small><b>${escapeHTML(labelStore(store))}</b></div><div><small>Jenis</small><b>${b.type==='GRAND'?'Grand SO':'Partial SO'}</b></div><div><small>Tanggal</small><b>${fmtDate(date)}</b></div><div><small>Jam</small><b>${start||'—'}${end?' – '+end:''}</b></div></div>
    <div class="prev-big"><small>item yang di-SO</small><b>${n(info.count)}</b><span>${desc}</span></div>
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
    ${err?`<div class="note warning">${escapeHTML(err)}</div>`:''}
-   ${!err&&info.count===0&&b.scopeMode!=='ALL'?'<div class="note warning">Tidak ada item eligible dari pilihan ini. Warna dengan 0 item bisa di-SO harus dibuka Master atau diganti dengan warna lain.</div>':''}
+   ${!err&&Number(info.count)===0?'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
    ${info.sample?.length?`<div class="sku-cloud">${info.sample.map(s=>`<span class="sku-chip mono">${escapeHTML(s)}</span>`).join('')}${info.count>info.sample.length?`<span class="small muted">+${n(info.count-info.sample.length)} lainnya</span>`:''}</div>`:''}
+   <div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>
    <div class="note info small">Stok sistem diambil saat SO dimulai (Proses). Jika inventory di-upload ulang, system ikut diperbarui sampai SO di-SUBMIT. Setelah SUBMIT, system dikunci dan hanya bisa diubah SPV/Admin di menu Validasi.</div>
  </div>`;
 }
@@ -1036,6 +1044,10 @@ ACT['b-save']=async()=>{
    if(set&&[...set].some(color=>!ok.has(color)))throw Error(`Category ${cat} masih memuat warna terkunci. Perbarui pilihan sebelum menyimpan.`);
   }
  }
+ if(b.scopeMode==='ALL'&&b.type==='PARTIAL'){
+  p_rule=autoPendingRule(b);
+  if(!p_rule.categories.length)throw Error('Inventory belum memiliki kategori untuk Partial otomatis. Pilih Category & Warna atau gunakan Grand SO.');
+ }
  if(b.scopeMode==='SCOPE'){
   const r=ruleOf(b.scope,b.stats);
   if(isEmptyRule(r))throw Error(b.type==='PARTIAL'?'Pilih minimal satu category, warna, atau item untuk Partial SO.':'Pilih category/warna, atau pilih Seluruh Item.');
@@ -1050,7 +1062,7 @@ ACT['b-save']=async()=>{
  try{
   const p=b.scopeMode==='TEAMS'
     ?await rpc('teams_preview',{p_store:store,p_teams})
-    :await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:b.scopeMode==='ALL'?{}:p_rule});
+    :await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:b.scopeMode==='ALL'?autoPendingRule(b):p_rule});
   const count=Number(p?.count)||0;
   if(count<1)throw Error('Jadwal belum dibuat: 0 item bisa di-SO pada pilihan ini. Buka Cakupan Item untuk memeriksa penguncian atau pilih warna/item lain.');
   if(b.mode==='create'){
@@ -1865,7 +1877,7 @@ async function showCoverage(){
  else if(!c.store)c.store=state.store||state.stores[0]?.code||'';
  c.sel=c.sel||new Set();c.selectMode=c.selectMode||'MANUAL';
  const d=await rpc('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search,p_offset:c.offset,p_limit:50});
- if(d.version!==43)throw Error('Jalankan SQL migrasi 040 (v43) sebelum memakai Cakupan Item dan fitur Lewati.');
+ if(Number(d.version)!==48)throw Error('Jalankan SQL 046 (v48): hanya item dengan rasio terendah toko yang bisa dijadwalkan.');
  c.data=d;
  if(c.selectMode==='PAGE')c.sel=new Set((d.items||[]).map(x=>x.sku));
  const s2=d.summary||{};const pct=s2.total?Math.round(100*s2.selesai_cakupan/s2.total):0;
@@ -1879,14 +1891,16 @@ async function showCoverage(){
    <input id="covSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(c.search)}"/>
    ${btn('Cari','cov-find','outline')}${rstHTML('cov')}
   </div>
-  <div class="note info">Cakupan dipisahkan antara item dihitung fisik dan item dilewati (stok sistem harus 0). Jika histori terarsip atau sudah dibersihkan, sistem menandai <b>Perlu verifikasi</b> dan tidak mereset rasio otomatis. Semua toko dan pemilihan jadwal memakai sumber kelayakan yang sama.</div></div>
+  <div class="note info">Cakupan dipisahkan antara item dihitung fisik dan item dilewati (stok sistem harus 0). Jika histori terarsip atau sudah dibersihkan, sistem menandai <b>Perlu verifikasi</b> dan tidak mereset rasio otomatis. Putaran SO mengikuti <b>rasio terendah seluruh toko</b>. Selama masih ada item 0x, item 1x tidak dapat dipilih secara normal; begitu semua item menuntaskan putaran (Counting atau Lewati sah), seluruh toko bisa memasuki putaran berikutnya. Rasio 1x, 2x, dan seterusnya tetap tersimpan. Semua menu memakai sumber kelayakan yang sama.</div></div>
  <div class="mini-row">
    ${mini('','Total Item',n(s2.total),'Seluruh item toko')}
+   ${mini('g','Putaran Prioritas',n(s2.putaran_aktif??1)+'x','Otomatis dari rasio terendah toko')}
    ${mini('g','Rasio dari SO',n(s2.sudah),'Termasuk SO arsip; tidak sama dengan bukti fisik tersedia')}
    ${mini('a','Belum dihitung fisik',n(s2.belum),'Termasuk item yang dilewati')}
    ${mini('o','Dilewati (cakupan)',n(s2.dilewati),'Barang tidak ada · bukan hasil fisik')}
    ${mini('g','Cakupan selesai',n(s2.selesai_cakupan),pct+'% termasuk Lewati')}
    ${mini('o','Bisa dipilih',n(s2.dipilih),'Termasuk izin Master')}
+   ${mini('g','Bisa SO ulang',n(s2.bisa_so_ulang??0),'Putaran toko berikutnya (jika semua selesai)')}
    ${mini('r','Terkunci',n(s2.terkunci),'Ikuti rasio/riwayat')}
    ${mini('o','Perlu Verifikasi',n(s2.review),'Data historis tidak lengkap')}
    ${mini('a','Rasio tanpa detail fisik',n(s2.tanpa_detail_fisik),'Periksa arsip / bukti SO')}

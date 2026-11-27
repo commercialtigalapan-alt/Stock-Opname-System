@@ -1508,3 +1508,7 @@ body{-webkit-font-smoothing:antialiased}
 #builder .crow.dk .crow-bot small,#builder .crow.dk .crow-bot em{color:#f1f5f9}
 #builder .crow.crow-locked{opacity:.78}
 #builder .crow:focus-within{outline:2px solid #ea580c;outline-offset:1px}
+
+/* v47: tanda putaran SO berikutnya tetap ringkas pada kartu warna. */
+#builder .crow-bot .crow-round{display:block;font-size:9.5px;line-height:1.2;font-weight:750;color:inherit}
+#builder .crow.dk .crow-round{color:#f8fafc}
