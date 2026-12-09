@@ -12,7 +12,8 @@ const state={me:null,stores:[],dashboard:[],page:'dashboard',store:'',online:tru
  count:{offset:0,search:'',filter:'ALL',team:'',data:null,open:false,sel:new Set(),listQ:'',rows:[]},
  validation:{offset:0,search:'',filter:'VARIANCE',status:'ALL',data:null,open:false,cycle:'',listQ:'',rows:[]},
  builder:null,cov:{store:'',filter:'ALL',search:'',offset:0,data:null,selectMode:'MANUAL',sel:new Set(),skipMode:false,skipSearch:'',skipOffset:0,skipSelected:new Map(),skipReason:'TIDAK_TERSEDIA',skipNote:''},
- tracking:{store:'',search:'',category:'',color:'',from:'',to:'',month:'',year:'',kind:'ALL',offset:0,data:null,options:null}};
+ tracking:{store:'',search:'',category:'',color:'',from:'',to:'',month:'',year:'',kind:'ALL',offset:0,data:null,options:null},
+ repeat:{store:'',search:'',min:2,offset:0,data:null,open:new Set()}};
 let upRows=[];
 let upCheck=null;
 let upConflicts=[];
@@ -248,6 +249,7 @@ const PAGE={
  count:['SO Counting','Hitung stok per posisi di desktop, tablet, atau smartphone'],
  coverage:['Cakupan Item','Bukti fisik dan penyelesaian cakupan (termasuk Lewati barang tidak tersedia)'],
  tracking:['Tracking SO','Riwayat fisik, petugas, tanggal, status dan item dilewati per toko'],
+ repeat:['Selisih Berulang','Item yang selisih lagi setelah pernah di-SO: tanggal SO, PIC, alasan, dan catatan berulang'],
  validation:['Validasi SPV','Review hasil counting toko, validasi selisih, lalu approve SO'],
  export:['Export & Pembersihan','Export hasil SO APPROVED ke CSV, lalu bersihkan detail dari database'],
  upload:['Upload Inventory','Ganti inventory aktif toko. System qty SO yang berjalan ikut diperbarui sampai SUBMITTED'],
@@ -260,6 +262,7 @@ function menu(){const p=state.me.role;return [
  ['count','Counting','☑','STOCK OPNAME'],
  ['coverage','Cakupan Item','◎','STOCK OPNAME'],
  ['tracking','Tracking SO','◷','STOCK OPNAME'],
+ ['repeat','Selisih Berulang','⚠','STOCK OPNAME'],
  ...(p!=='store'?[['validation','Validasi SPV','✓','STOCK OPNAME']]:[]),
  ...(p!=='store'?[['ba','Berita Acara','§','STOCK OPNAME']]:[]),
  ...(p!=='store'?[['export','Export & Pembersihan','⤓','REPORT & SETTINGS']]:[]),
@@ -317,6 +320,7 @@ async function render(){
   if(state.page==='count')await showCount();
   if(state.page==='coverage')await showCoverage();
   if(state.page==='tracking')await showTracking();
+  if(state.page==='repeat')await showRepeat();
   if(state.page==='validation')await showValidation();
   if(state.page==='ba')await showBA();
   if(state.page==='export')await showExport();
@@ -1227,6 +1231,7 @@ async function loadCount(cid){
  if(slot){if(keepUp)slot.replaceWith(keepUp);else slot.outerHTML=uploadPanelHTML(s)}
  if(edit)restoreCountDraft(data.cycle_id);
  renderPresence();
+ decorateCountRepeat(data);
 }
 function statusCell(status,reason){
  const warn=status==='SELISIH'&&!String(reason||'').trim();
@@ -1274,6 +1279,7 @@ function paintRow(tr,status,total,reason){
  tr.querySelector('.total').textContent=total==null?'—':n(total);
  const sc=tr.querySelector('.st-cell');if(sc)sc.innerHTML=statusCell(status,reason);
  tr.querySelector('.noteval').classList.toggle('needs-reason',status==='SELISIH'&&!String(reason||'').trim());
+ setRepeatVisible(tr,status);
 }
 // Simpan 1 baris (v45: RPC gabungan; system qty tidak dikirim ke Store)
 let combinedSaveAvailable=true;
@@ -1609,6 +1615,7 @@ async function loadValidation(){
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g','Akurasi Item',P(acc),'tally / (tally + variance)')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div>
  ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
  ${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
+ <div id="valRepeatBanner"></div>
  <div class="card">
   <div class="card-head"><div class="row"><h3>Detail Validasi</h3>${noBA?chip('APPROVED','Selesai · tanpa BA'):chip(st)}</div>
    <div class="row">${editable?btn('Kembalikan ke Store (Recount)','val-recount','danger')+btn('Approve SO','val-approve','primary'):''}${st==='APPROVED'&&!noBA?btn('Buat BA','ba-create','primary',{id:data.cycle_id}):''}${st==='APPROVED'&&!data.archived?btn('Export CSV','val-export','dark'):''}${st==='APPROVED'&&isAdmin()?btn('Hapus Permanen','so-hard-del','danger',{id:data.cycle_id}):''}</div></div>
@@ -1623,6 +1630,7 @@ async function loadValidation(){
   <div class="footerhint">Jika hitungan fisik tim Store salah, pilih <b>Recount ke Store</b> agar tim Store menghitung ulang seluruh item dalam SO ini. Jika hanya koreksi validasi SPV, edit System, posisi, atau Alasan di tabel lalu Approve ulang. Semua tindakan dicatat di audit.</div>
  </div>`;
 renderPresence();
+decorateValRepeat(data);
 }
 ACT['val-clear']=async()=>{const v=state.validation;v.search='';v.filter='VARIANCE';v.offset=0;await loadValidation()};
 CHG['val-field']=async el=>{
@@ -1639,7 +1647,7 @@ ACT['val-filter']=async el=>{const v=state.validation;v.filter=el.dataset.v;v.of
 ACT['val-find']=async()=>{const v=state.validation;v.search=$('#valSearch').value.trim();v.offset=0;await loadValidation()};
 ACT['val-prev']=async()=>{const v=state.validation;v.offset=Math.max(0,v.offset-50);await loadValidation()};
 ACT['val-next']=async()=>{const v=state.validation;if(!v.data||v.offset+50>=v.data.total_filtered)return;v.offset+=50;await loadValidation()};
-ACT['val-approve']=async()=>{const v=state.validation;if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
+ACT['val-approve']=async()=>{const v=state.validation;await repeatApproveGuard(v.data.cycle_id);if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
 ACT['val-recount']=async()=>{
  const v=state.validation;
  if(v.data?.status!=='SUBMITTED')throw Error('Recount hanya dapat dilakukan pada SO yang sedang divalidasi.');
@@ -1653,6 +1661,156 @@ ACT['val-recount']=async()=>{
  await refreshDashboard();await render();
 };
 ACT['val-export']=async()=>{const v=state.validation;const k=await exportCombined([{id:v.data.cycle_id,no:'SO',store:labelStore(state.store),date:'',type:''}]);toast(`CSV diunduh: ${n(k)} item`)};
+
+/* ---------- v49: Selisih Berulang (notifikasi, riwayat SO sebelumnya, catatan alasan berulang) ----------
+   Butuh SQL 202612090049_selisih_berulang.sql. Jika SQL belum dipasang, Counting/Validasi tetap berjalan
+   seperti sebelumnya (fitur ini diam-diam dinonaktifkan) dan menu Selisih Berulang menampilkan petunjuk. */
+let repeatAvailable=true;
+const repeatMissingRpc=ex=>/PGRST202|42883|Could not find the function|does not exist/i.test(String(ex?.code||'')+' '+String(ex?.message||''));
+async function repeatRpc(name,args){
+ if(!repeatAvailable)return null;
+ try{return await rpc(name,args)}
+ catch(ex){if(repeatMissingRpc(ex)){repeatAvailable=false;state.online=true;return null}throw ex}
+}
+const repeatSigned=v=>v===null||v===undefined?'—':signed(v);
+function repeatHistHTML(hist){
+ if(!hist||!hist.length)return '<div class="muted small">Belum ada riwayat.</div>';
+ return `<div class="tablewrap"><table class="repeat-hist-table"><thead><tr><th>Tanggal SO</th><th>PIC SO</th><th>Tim</th><th>Input/Edit Terakhir</th><th>Approve SPV</th><th class="num">Sistem</th><th class="num">Aktual</th><th class="num">Selisih</th><th>Alasan Selisih</th><th>Catatan Selisih Berulang</th></tr></thead><tbody>${
+  hist.map(h=>`<tr><td><b>${fmtDate(h.so_date)}</b><br><small class="muted">${escapeHTML(h.so_type||'')}</small></td><td>${escapeHTML(h.pic||'—')}</td><td>${escapeHTML(h.team||'—')}</td><td>${escapeHTML(h.counter||'—')}</td><td>${escapeHTML(h.approved_by||'—')}${h.approved_at?`<br><small class="muted">${trackDateTime(h.approved_at)}</small>`:''}</td><td class="num">${trackNum(h.system)}</td><td class="num">${trackNum(h.actual)}</td><td class="num"><b class="${Number(h.diff)<0?'neg':'pos'}">${repeatSigned(h.diff)}</b></td><td>${escapeHTML(h.reason||'—')}</td><td>${h.repeat_note?`${escapeHTML(h.repeat_note)}<br><small class="muted">${escapeHTML(h.repeat_note_by||'')}${h.repeat_note_at?' · '+trackDateTime(h.repeat_note_at):''}</small>`:'<span class="muted">—</span>'}</td></tr>`).join('')
+ }</tbody></table></div>`;
+}
+function repeatNoteMeta(info){return info&&info.note_by?`Diisi ${escapeHTML(info.note_by)}${info.note_at?' · '+trackDateTime(info.note_at):''}`:''}
+function repeatRowHTML(sku,info,cols,editable,kind){
+ const ke=Number(info.count||0)+1;
+ const last=info.last_date||(info.history&&info.history[0]&&info.history[0].so_date);
+ const first=(info.history||[])[0]||{};
+ return `<tr class="repeat-row" data-rsku="${escapeHTML(sku)}"><td colspan="${cols}"><div class="repeat-box">
+  <div class="repeat-head"><span class="repeat-badge">⚠ SELISIH BERULANG · ke-${n(ke)}</span>
+   <span class="small">Item ini sudah <b>${n(info.count)}×</b> selisih pada SO sebelumnya. Terakhir: <b>${fmtDate(last)}</b> · PIC <b>${escapeHTML(first.pic||'—')}</b> · selisih <b>${repeatSigned(first.diff)}</b>${first.reason?` · alasan: ${escapeHTML(first.reason)}`:''}</span>
+   <button class="btn ghost small" data-act="repeat-toggle">Lihat riwayat</button></div>
+  <div class="repeat-hist hidden">${repeatHistHTML(info.history)}</div>
+  <label class="repeat-note-lbl">Catatan Selisih Berulang <small class="muted">(kenapa bisa selisih lagi? wajib sebelum Approve)</small>
+   <input class="input repeat-note ${String(info.note||'').trim()?'':'needs-reason'}" data-change="repeat-note" data-kind="${kind}" maxlength="500" placeholder="Contoh: barang pindah lokasi ke rak cadangan & belum discan, sama seperti SO sebelumnya" value="${escapeHTML(info.note||'')}" ${editable?'':'disabled'}/></label>
+  <small class="muted repeat-meta">${repeatNoteMeta(info)}</small>
+ </div></td></tr>`;
+}
+function setRepeatVisible(tr,status){
+ const nx=tr&&tr.nextElementSibling;
+ const has=!!(nx&&nx.classList.contains('repeat-row'));
+ if(has)nx.classList.toggle('hidden',status!=='SELISIH');
+ if(tr)tr.classList.toggle('repeat-flag',has&&status==='SELISIH');
+}
+function rowBySku(tableSel,sku){return $$(tableSel+' tr[data-sku]').find(t=>t.dataset.sku===sku)}
+// Counting: item yang pernah selisih lalu kembali SELISIH mendapat peringatan + catatan.
+async function decorateCountRepeat(data){
+ try{
+  const skus=(data.items||[]).map(x=>x.sku);if(!skus.length)return;
+  const res=await repeatRpc('repeat_lookup',{p_cycle:data.cycle_id,p_skus:skus});
+  if(!res||state.count.data!==data)return;
+  const map=res.items||{};state.count.repeat=map;
+  const edit=data.status==='COUNTING'||data.status==='RECOUNT'||(canManage()&&data.status==='SUBMITTED');
+  for(const x of data.items){
+   const info=map[x.sku];if(!info)continue;
+   const tr=rowBySku('#countTable',x.sku);if(!tr||tr.nextElementSibling?.classList.contains('repeat-row'))continue;
+   tr.insertAdjacentHTML('afterend',repeatRowHTML(x.sku,info,tr.children.length||8,edit,'count'));
+   setRepeatVisible(tr,x.status);
+  }
+ }catch(ex){console.warn('Selisih berulang (Counting):',ex)}
+}
+// Validasi: banner ringkasan + baris peringatan per item.
+function valRepeatBannerHTML(res){
+ if(!res||!res.repeat_skus)return '';
+ const miss=(res.items||[]).filter(i=>!String(i.note||'').trim());
+ return `<div class="note ${miss.length?'warning':'info'} repeat-banner"><b>⚠ ${n(res.repeat_skus)} item SELISIH BERULANG</b> pada SO ini (pernah selisih di SO sebelumnya).
+  ${miss.length?` <b>${n(miss.length)} item belum memiliki Catatan Selisih Berulang</b> — wajib diisi sebelum Approve.`:' Semua item sudah memiliki catatan.'}
+  <div class="repeat-chips">${(res.items||[]).slice(0,30).map(i=>`<span class="chip ${String(i.note||'').trim()?'green':'red'}" title="${escapeHTML(i.note||'Belum ada catatan')}"><i></i>${escapeHTML(i.name)} · ke-${n(Number(i.count)+1)}</span>`).join('')}${res.items.length>30?`<span class="muted small">+${n(res.items.length-30)} item lain</span>`:''}</div>
+  <div class="small muted">Gunakan tab Variance lalu cari nama item untuk mengisi catatannya. Riwayat lengkap ada di menu <b>Selisih Berulang</b>.</div></div>`;
+}
+async function decorateValRepeat(data){
+ try{
+  const res=await repeatRpc('repeat_cycle',{p_cycle:data.cycle_id});
+  if(!res||state.validation.data!==data)return;
+  state.validation.repeat=res;
+  const box=$('#valRepeatBanner');if(box)box.innerHTML=valRepeatBannerHTML(res);
+  const editable=data.status==='SUBMITTED'||data.status==='APPROVED';
+  for(const it of res.items||[]){
+   const tr=rowBySku('#valTable',it.sku);if(!tr||tr.nextElementSibling?.classList.contains('repeat-row'))continue;
+   tr.insertAdjacentHTML('afterend',repeatRowHTML(it.sku,it,tr.children.length||9,editable,'val'));
+   tr.classList.add('repeat-flag');
+  }
+ }catch(ex){console.warn('Selisih berulang (Validasi):',ex)}
+}
+async function repeatApproveGuard(cycleId){
+ const res=await repeatRpc('repeat_cycle',{p_cycle:cycleId});
+ if(!res)return;
+ const miss=(res.items||[]).filter(i=>!String(i.note||'').trim());
+ if(miss.length)throw Error(`Approve ditahan: ${n(miss.length)} item SELISIH BERULANG belum memiliki Catatan Selisih Berulang (${miss.slice(0,5).map(i=>i.name).join(', ')}${miss.length>5?', …':''}). Isi catatan kenapa selisih terjadi lagi, lalu Approve.`);
+}
+ACT['repeat-toggle']=el=>{const box=el.closest('.repeat-box');const h=box?.querySelector('.repeat-hist');if(!h)return;h.classList.toggle('hidden');el.textContent=h.classList.contains('hidden')?'Lihat riwayat':'Tutup riwayat'};
+CHG['repeat-note']=async el=>{
+ const tr=el.closest('tr.repeat-row');if(!tr)return;
+ const kind=el.dataset.kind;const sku=tr.dataset.rsku;
+ const cid=kind==='val'?state.validation.data?.cycle_id:state.count.data?.cycle_id;if(!cid)return;
+ const v=el.value.trim();
+ if(v&&v.length<5)throw Error('Catatan selisih berulang minimal 5 karakter.');
+ const out=await rpc('repeat_note_set',{p_cycle:cid,p_sku:sku,p_note:v});
+ el.classList.toggle('needs-reason',!v);
+ const meta=tr.querySelector('.repeat-meta');if(meta)meta.innerHTML=v?repeatNoteMeta(out):'';
+ if(kind==='val'&&state.validation.repeat){
+  const it=(state.validation.repeat.items||[]).find(i=>i.sku===sku);if(it){it.note=v;it.note_by=out.note_by;it.note_at=out.note_at}
+  const box=$('#valRepeatBanner');if(box)box.innerHTML=valRepeatBannerHTML(state.validation.repeat);
+ }else if(kind==='count'&&state.count.repeat&&state.count.repeat[sku]){Object.assign(state.count.repeat[sku],{note:v,note_by:out.note_by,note_at:out.note_at})}
+ toast(v?'Catatan selisih berulang tersimpan':'Catatan selisih berulang dikosongkan');
+};
+
+// Menu laporan Selisih Berulang
+async function showRepeat(){
+ const r=state.repeat;
+ if(state.me.role==='store')r.store=state.me.store_code;
+ else if(r.store&&!state.stores.some(x=>x.code===r.store))r.store='';
+ const d=await repeatRpc('repeat_report',{p_store:r.store||null,p_search:r.search,p_min:Number(r.min)||2,p_offset:r.offset,p_limit:50});
+ if(!d){$('#content').innerHTML=`<div class="card"><div class="note warning">Fitur Selisih Berulang belum aktif. Jalankan SQL <b>202612090049_selisih_berulang.sql</b> di Supabase SQL Editor, lalu Refresh.</div></div>`;return}
+ r.data=d;const sm=d.summary||{},rows=d.items||[];const showVal=state.me.role!=='store';
+ const key=x=>x.store_code+'|'+x.sku;
+ $('#content').innerHTML=`<div class="card track-filter-card">
+  <div class="card-head"><div><h3>Item Selisih Berulang</h3><p class="muted small">Item yang selisih di lebih dari satu SO APPROVED. Riwayat tetap tersimpan walau detail SO sudah dibersihkan (sejak SQL 049).</p></div>${btn('⤓ Export CSV Riwayat','repeat-csv','dark')}</div>
+  <div class="track-filter-grid">
+   <label>Toko${state.me.role==='store'?`<div class="track-readonly">${escapeHTML(labelStore(r.store))}</div>`:`<select id="repStore" class="input select">${storeOptions(r.store,true)}</select>`}</label>
+   <label>Cari Nama Item<input class="input" id="repSearch" maxlength="120" placeholder="Nama item / ukuran" value="${escapeHTML(r.search)}"/></label>
+   <label>Minimal Selisih<select id="repMin" class="input select">${[2,3,4,5].map(k=>`<option value="${k}" ${Number(r.min)===k?'selected':''}>${k}× atau lebih</option>`).join('')}</select></label>
+  </div>
+  <div class="row track-actions">${btn('Terapkan Filter','repeat-apply','primary')}${btn('Reset Filter','repeat-reset','outline')}</div>
+ </div>
+ <div class="mini-row"><div class="mini o"><small>Item Berulang</small><b>${n(sm.items)}</b></div><div class="mini g"><small>Toko</small><b>${n(sm.stores)}</b></div><div class="mini o"><small>Total Kejadian Selisih</small><b>${n(sm.occurrences)}</b></div><div class="mini g"><small>Total |Selisih| Qty</small><b>${n(sm.abs_qty)}</b></div></div>
+ <div class="card"><div class="card-head"><h3>Daftar Item</h3><span class="muted small">${n(d.total_filtered)} item · 50 per halaman</span></div>
+ <div class="tablewrap"><table class="repeat-table"><thead><tr><th>Toko</th><th>Nama Item</th><th>Kategori</th><th class="num">Jumlah Selisih</th><th>SO Pertama</th><th>SO Terakhir</th><th class="num">Net Qty</th>${showVal?'<th class="num">Nilai |Selisih|</th>':''}<th>Catatan Terakhir</th><th></th></tr></thead><tbody>
+ ${rows.map(x=>{const h0=(x.history||[])[0]||{};const lastNote=(x.history||[]).find(h=>h.repeat_note);const open=r.open.has(key(x));
+  return `<tr><td>${escapeHTML(x.store_name||x.store_code)}</td><td class="track-name"><b>${escapeHTML(x.name)}</b></td><td>${escapeHTML(x.category||'—')}</td><td class="num"><span class="repeat-badge">${n(x.count)}×</span></td><td>${fmtDate(x.first_date)}</td><td>${fmtDate(x.last_date)}<br><small class="muted">PIC ${escapeHTML(h0.pic||'—')}</small></td><td class="num">${repeatSigned(x.net_qty)}</td>${showVal?`<td class="num">${rp(x.abs_value)}</td>`:''}<td>${lastNote?escapeHTML(lastNote.repeat_note):'<span class="muted">Belum ada</span>'}</td><td>${btn(open?'Tutup':'Riwayat','repeat-open','outline',{k:key(x)})}</td></tr>
+  ${open?`<tr class="repeat-row"><td colspan="${showVal?10:9}"><div class="repeat-box">${repeatHistHTML(x.history)}</div></td></tr>`:''}`}).join('')||`<tr><td colspan="${showVal?10:9}" class="empty">Belum ada item yang selisih berulang sesuai filter.</td></tr>`}
+ </tbody></table></div>
+ <div class="pager"><span class="small muted">${n(d.total_filtered?r.offset+1:0)}–${n(Math.min(r.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','repeat-prev','outline')}${btn('Berikutnya →','repeat-next','outline')}</div></div>
+ <p class="small muted">PIC SO = pengguna yang memulai SO. "Input/Edit Terakhir" = pengguna terakhir yang menyimpan baris item. Riwayat dicatat otomatis saat SO di-Approve. SO yang sudah dibersihkan sebelum SQL 049 tidak bisa direkonstruksi.</p></div>`;
+}
+ACT['repeat-apply']=async()=>{const r=state.repeat;if($('#repStore'))r.store=$('#repStore').value;r.search=$('#repSearch')?.value.trim()||'';r.min=Number($('#repMin')?.value)||2;r.offset=0;r.open=new Set();await showRepeat()};
+ACT['repeat-reset']=async()=>{const r=state.repeat;Object.assign(r,{search:'',min:2,offset:0,open:new Set()});if(state.me.role!=='store')r.store='';await showRepeat()};
+ACT['repeat-open']=async el=>{const r=state.repeat;const k=el.dataset.k;r.open.has(k)?r.open.delete(k):r.open.add(k);await showRepeat()};
+ACT['repeat-prev']=async()=>{const r=state.repeat;r.offset=Math.max(0,r.offset-50);r.open=new Set();await showRepeat()};
+ACT['repeat-next']=async()=>{const r=state.repeat;if(r.offset+50>=Number(r.data?.total_filtered||0))return;r.offset+=50;r.open=new Set();await showRepeat()};
+ACT['repeat-csv']=async()=>{
+ const r=state.repeat;const all=[];
+ for(let off=0;off<10000;off+=200){
+  const d=await repeatRpc('repeat_report',{p_store:r.store||null,p_search:r.search,p_min:Number(r.min)||2,p_offset:off,p_limit:200});
+  if(!d)throw Error('Jalankan SQL 049 terlebih dahulu.');
+  all.push(...(d.items||[]));if(off+200>=Number(d.total_filtered||0))break;
+ }
+ if(!all.length)throw Error('Tidak ada data untuk diekspor.');
+ const head=['TOKO','NAMA_ITEM','KATEGORI','JUMLAH_SELISIH','TANGGAL_SO','TIPE_SO','PIC_SO','TIM','INPUT_EDIT_TERAKHIR','APPROVE_SPV','SISTEM','AKTUAL','SELISIH','ALASAN_SELISIH','CATATAN_SELISIH_BERULANG','CATATAN_OLEH','CATATAN_WAKTU'];
+ const rows=[];
+ for(const x of all)for(const h of (x.history||[]))rows.push([x.store_name||x.store_code,x.name,x.category,x.count,h.so_date,h.so_type,h.pic,h.team,h.counter,h.approved_by,h.system,h.actual,h.diff,h.reason,h.repeat_note,h.repeat_note_by,h.repeat_note_at?trackDateTime(h.repeat_note_at):'']);
+ const csv='﻿'+[head,...rows].map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
+ baSaveFile(csv,`SELISIH_BERULANG_${iso(new Date())}.csv`,'text/csv;charset=utf-8');
+ toast(`CSV diunduh: ${n(all.length)} item, ${n(rows.length)} baris riwayat.`);
+};
 
 /* ---------- Export & Pembersihan Database ---------- */
 const KEYS_EXPORT=['SO_NO','STORE','TANGGAL','TIPE','NAME_VARIANT','CATEGORY','TEAM','SYSTEM_AT_START','DISPLAY','REJECT','RAK_UTAMA','RAK_CADANGAN','ACTUAL','ADJUSTMENT','UNIT_COST','REASON'];
@@ -2115,6 +2273,7 @@ function presActivity(){
  if(pg==='schedule')return state.builder?'Membuat / mengubah jadwal SO':'Melihat jadwal SO';
  if(pg==='ba')return state.ba?.open?'Berita Acara (detail)':'Daftar Berita Acara';
  if(pg==='coverage')return 'Cakupan Item';
+ if(pg==='repeat')return 'Selisih Berulang';
  if(pg==='upload')return 'Upload inventory';
  if(pg==='export')return 'Export & pembersihan';
  if(pg==='admin')return 'Manajemen akses';
