@@ -57,7 +57,7 @@ const rpc=async(name,args={})=>{busy(1);try{
  const {data,error}=await sb.rpc('tsi_so_'+name,args);
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
- if(SYNC_RPCS.has(name)){invalidateReportCache();notifySync(name,args.p_store||null)}
+ if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,args.p_store||null)}
  else if(name==='save_counts'||name==='save_row_with_status')invalidateReportCache();
  return data;
 }finally{busy(-1)}};
@@ -2136,7 +2136,7 @@ ACT['cov-skip-all']=async()=>{
  if(!total)return toast('Tidak ada item untuk dipilih.',true);
  if(total>SKIP_MAX)throw Error(`Lebih dari ${n(SKIP_MAX)} item. Persempit pencarian.`);
  if(total>200&&!confirm(`Pilih semua ${n(total)} item hasil pencarian?`))return;
- const rows=await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.skipSearch||''},x=>[x.item_key,x.item_name]);
+ let rows;try{rows=await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.skipSearch||''},x=>[x.item_key,x.item_name]);}catch(e){throw Error(`Gagal memuat semua hasil pencarian: ${e.message}`)}
  rows.forEach(([k,v])=>c.skipSelected.set(k,v));
  await showSkipWizard();toast(`${n(rows.length)} item hasil pencarian dipilih.`);
 };
@@ -2204,8 +2204,8 @@ async function covOverride(items,action,useFilter=false){
   if(reason.trim().length<5)throw Error('Alasan minimal 5 karakter.');
  }else if(!confirm(`Cabut izin membuka kunci untuk ${label}?`))return;
  let changed=0;
- try{for(let i=0;i<items.length;i+=SKIP_BATCH){const o=await rpc('item_lock_override',{p_store:c.store,p_items:items.slice(i,i+SKIP_BATCH),p_action:action,p_reason:reason});changed+=Number(o?.changed||0);}}
- catch(e){await showCoverage();throw Error(`${n(changed)} item sudah diproses sebelum gagal: ${e.message}`);}
+ try{changed=(await batchRpc('item_lock_override',items,chunk=>({p_store:c.store,p_items:chunk,p_action:action,p_reason:reason}),'changed',action==='UNLOCK'?'Buka Kunci':'Cabut Izin')).done;}
+ catch(e){covClearSelection();await showCoverage();throw e;}
  const out={changed};
  covClearSelection();toast(action==='UNLOCK'?`${n(out.changed)} item dibuka untuk SO berikutnya.`:`${n(out.changed)} izin dicabut.`);
  await showCoverage();
@@ -2217,22 +2217,43 @@ ACT['cov-lock-selected']=()=>covOverride([...state.cov.sel||[]],'LOCK',true);
 // LEWATI untuk menyelesaikan cakupan, tanpa pernah mengubah angka stok/hasil fisik.
 // v49: jumlah pilihan tidak dibatasi 50. Aplikasi mengirim otomatis per paket 50 item
 // (batas aman per transaksi database), berurutan, dan berhenti jika ada paket yang gagal.
-const SKIP_BATCH=50,SKIP_MAX=10000;
-async function skipInBatches(store,items,reason){
- const total=items.length,parts=Math.ceil(total/SKIP_BATCH);let skipped=0,sent=0;
- for(let i=0;i<total;i+=SKIP_BATCH){
-  const chunk=items.slice(i,i+SKIP_BATCH),part=i/SKIP_BATCH+1;
-  if(parts>1)toast(`Memproses Lewati paket ${n(part)}/${n(parts)} (${n(sent)}/${n(total)} item)…`);
-  try{const out=await rpc('skip_items',{p_store:store,p_items:chunk,p_reason:reason});skipped+=Number(out?.skipped||0);sent+=chunk.length;}
-  catch(e){const ex=new Error(`${n(skipped)} item sudah berhasil dilewati (${n(part-1)} dari ${n(parts)} paket). Paket ${n(part)} gagal: ${e.message}`);ex.partial={skipped,sent};throw ex;}
- }
- return {skipped,sent,parts};
+const SKIP_BATCH=20,SKIP_PAGE=50,SKIP_MAX=10000;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const isTimeout=e=>e&&(e.code==='57014'||/statement timeout|canceling statement/i.test(e.message||''));
+// Panggilan baca: ulangi otomatis bila terkena statement timeout.
+async function rpcRetry(name,args,tries=3){
+ for(let a=1;;a++){try{return await rpc(name,args)}catch(e){if(!isTimeout(e)||a>=tries)throw e;await sleep(1500*a)}}
 }
+// v49b: kirim item per paket kecil, berurutan. Jika satu paket timeout, paket dipecah dua
+// dan diulang (aman: transaksi yang timeout dibatalkan utuh oleh database). Broadcast sinkron
+// ke perangkat lain dikirim sekali di akhir agar database tidak dibanjiri refresh.
+async function batchRpc(name,items,argsFor,countKey,label){
+ const total=items.length;let size=Math.min(SKIP_BATCH,total)||1,i=0,done=0,sent=0,tmo=0;
+ state.syncMute=true;
+ try{
+  while(i<total){
+   const chunk=items.slice(i,i+size);
+   if(total>size)toast(`${label}: ${n(sent)}/${n(total)} item diproses…`);
+   try{
+    const out=await rpc(name,argsFor(chunk));
+    done+=Number(out?.[countKey]||0);sent+=chunk.length;i+=chunk.length;tmo=0;
+    if(i<total)await sleep(250);
+   }catch(e){
+    if(isTimeout(e)&&size>1){size=Math.max(1,Math.floor(size/2));await sleep(1500);continue;}
+    if(isTimeout(e)&&tmo<2){tmo++;await sleep(3000*tmo);continue;}
+    const ex=new Error(`${n(sent)} dari ${n(total)} item sudah berhasil diproses. Sisa ${n(total-sent)} item gagal: ${e.message}${isTimeout(e)?' — database sedang sibuk, coba lagi beberapa menit lagi (item yang sudah berhasil tidak perlu dipilih ulang).':''}`);
+    ex.partial={done,sent};throw ex;
+   }
+  }
+  return {done,sent};
+ }finally{state.syncMute=false;if(sent)notifySync(name,items.length?argsFor([]).p_store:null);}
+}
+const skipInBatches=async(store,items,reason)=>{const r=await batchRpc('skip_items',items,chunk=>({p_store:store,p_items:chunk,p_reason:reason}),'skipped','Lewati');return {skipped:r.done,sent:r.sent}};
 // Ambil seluruh hasil (semua halaman) dari RPC yang memakai p_offset/p_limit.
 async function fetchAllPages(name,args,pick){
  const out=[];let offset=0,total=Infinity,guard=0;
  while(offset<total&&guard++<500){
-  const d=await rpc(name,{...args,p_offset:offset,p_limit:SKIP_BATCH});
+  const d=await rpcRetry(name,{...args,p_offset:offset,p_limit:SKIP_PAGE});
   const rows=d?.items||[];total=Number(d?.total_filtered??0);
   if(!rows.length)break;rows.forEach(x=>out.push(pick(x)));offset+=rows.length;
   if(out.length>SKIP_MAX)throw Error(`Lebih dari ${n(SKIP_MAX)} item. Persempit filter/pencarian.`);
@@ -2250,10 +2271,15 @@ async function covSkip(items){
   if(!count)return toast('Tidak ada item pada hasil filter.',true);
   if(count>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan. Persempit filter.`);
   toast(`Mengumpulkan ${n(count)} item hasil filter…`);
-  const filtered=await fetchAllPages('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search},x=>x.sku);
-  const cand=new Set(await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.search||''},x=>x.item_key));
-  items=filtered.filter(x=>cand.has(x));ignored=filtered.length-items.length;
-  if(!items.length)return toast(`Tidak ada item yang bisa dilewati pada hasil filter ini (${n(filtered.length)} item diperiksa; harus stok sistem 0 dan tanpa SO aktif).`,true);
+  let filtered,candList;
+  try{
+   candList=await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.search||''},x=>x.item_key);
+   // Filter "Semua": kandidat Lewati sudah merupakan bagian dari hasil filter, tidak perlu membaca ulang cakupan.
+   filtered=c.filter==='ALL'?null:await fetchAllPages('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search},x=>x.sku);
+  }catch(e){throw Error(`Gagal mengumpulkan item hasil filter (belum ada item yang diproses): ${e.message}`)}
+  if(filtered){const cand=new Set(candList);items=filtered.filter(x=>cand.has(x));ignored=filtered.length-items.length;}
+  else{items=candList;ignored=Math.max(0,count-items.length);}
+  if(!items.length)return toast(`Tidak ada item yang bisa dilewati pada hasil filter ini (${n(count)} item diperiksa; harus stok sistem 0 dan tanpa SO aktif).`,true);
  }
  if(!items.length)return toast('Pilih item terlebih dahulu.',true);
  if(items.length>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan.`);
