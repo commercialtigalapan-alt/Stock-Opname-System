@@ -2096,7 +2096,7 @@ const SKIP_REASONS=[
 ];
 function covSkipUiUpdate(){
  const c=state.cov,count=c.skipSelected?.size||0;
- const x=$('#covSkipPicked');if(x)x.textContent=`${n(count)} item dipilih (maks. 50)`;
+ const x=$('#covSkipPicked');if(x)x.textContent=`${n(count)} item dipilih`;
  const b=$('#covSkipConfirm');if(b){b.disabled=count===0;b.textContent=`Konfirmasi Lewati ${n(count)} Item`;}
  const page=$('[data-change="cov-skip-page-check"]');
  if(page)page.checked=!!(c.skipData?.items?.length && c.skipData.items.every(x=>c.skipSelected.has(x.item_key)));
@@ -2115,12 +2115,12 @@ async function showSkipWizard(){
  <div class="card cov-skip-wizard">
   <div class="cov-skip-steps"><div><b>1</b> Cari dan centang item tidak ada</div><div><b>2</b> Pilih alasan</div><div><b>3</b> Konfirmasi Lewati</div></div>
   <div class="note info">Hanya menampilkan item dengan <b>stok sistem 0</b>, memenuhi syarat cakupan, dan <b>tidak masuk SO aktif</b>. Lewati tidak mengubah stok, hasil Counting, akurasi, atau BA. Pilihan ditandai dalam riwayat aktivitas.</div>
-  <div class="row cov-skip-search"><input id="covSkipSearch" class="input grow" placeholder="Cari nama item / warna" value="${escapeHTML(c.skipSearch||'')}" />${btn('Cari Item','cov-skip-find','outline')}${btn('Pilih semua halaman','cov-skip-page','outline')}${btn('Kosongkan Pilihan','cov-skip-clear','outline')}</div>
-  <div class="row cov-skip-meta"><span><b>${n(d.total_available)} item</b> bisa dilewati di toko ini</span><span>${n(d.total_filtered)} sesuai pencarian</span><b id="covSkipPicked">${n(selCount)} item dipilih (maks. 50)</b></div>
+  <div class="row cov-skip-search"><input id="covSkipSearch" class="input grow" placeholder="Cari nama item / warna" value="${escapeHTML(c.skipSearch||'')}" />${btn('Cari Item','cov-skip-find','outline')}${btn('Pilih semua halaman','cov-skip-page','outline')}${btn(`Pilih semua hasil (${n(d.total_filtered)})`,'cov-skip-all','outline')}${btn('Kosongkan Pilihan','cov-skip-clear','outline')}</div>
+  <div class="row cov-skip-meta"><span><b>${n(d.total_available)} item</b> bisa dilewati di toko ini</span><span>${n(d.total_filtered)} sesuai pencarian</span><b id="covSkipPicked">${n(selCount)} item dipilih</b></div>
   <div class="tablewrap"><table class="cov-skip-table"><thead><tr><th style="width:58px"><input type="checkbox" data-change="cov-skip-page-check" aria-label="Pilih semua item pada halaman" ${(d.items||[]).length>0&&(d.items||[]).every(x=>c.skipSelected.has(x.item_key))?'checked':''}/></th><th>Nama Item &amp; Warna</th><th>Kategori</th><th>Stok Sistem</th></tr></thead><tbody>${(d.items||[]).map(x=>`<tr><td><input type="checkbox" data-change="cov-skip-pick" value="${escapeHTML(x.item_key)}" data-name="${escapeHTML(x.item_name)}" ${c.skipSelected.has(x.item_key)?'checked':''} aria-label="Pilih ${escapeHTML(x.item_name)}" /></td><td class="nm"><b>${escapeHTML(x.item_name)}</b></td><td>${escapeHTML(x.category||'—')}</td><td class="num">0</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Tidak ada item yang bisa dilewati untuk pencarian ini. Item yang masih berstok atau masuk SO aktif tidak ditampilkan.</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?c.skipOffset+1:0)}–${n(Math.min((c.skipOffset||0)+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','cov-skip-prev','outline')}${btn('Berikutnya →','cov-skip-next','outline')}</div></div>
   <div class="cov-skip-reason"><label for="covSkipReason"><b>Alasan barang dilewati</b></label><select id="covSkipReason" class="input select" data-change="cov-skip-reason">${opt}</select><label class="small" for="covSkipNote">Catatan tambahan (opsional, wajib untuk Alasan lain)</label><textarea id="covSkipNote" class="input" rows="2" maxlength="450" placeholder="Contoh: barang belum pernah masuk ke toko sejak buka cabang">${escapeHTML(c.skipNote||'')}</textarea></div>
-  <div class="row cov-skip-actions"><span class="small muted">Periksa pilihan Anda. Maksimal 50 item per konfirmasi.</span><button id="covSkipConfirm" class="btn primary" data-act="cov-skip-submit" ${selCount?'':'disabled'}>Konfirmasi Lewati ${n(selCount)} Item</button></div>
+  <div class="row cov-skip-actions"><span class="small muted">Periksa pilihan Anda. Pilihan bisa lintas halaman; lebih dari 50 item diproses otomatis per paket 50.</span><button id="covSkipConfirm" class="btn primary" data-act="cov-skip-submit" ${selCount?'':'disabled'}>Konfirmasi Lewati ${n(selCount)} Item</button></div>
  </div>`;
 }
 ACT['cov-skip-open']=async()=>{const c=state.cov;c.skipMode=true;c.skipOffset=0;c.skipSearch='';c.skipSelected=new Map();await showSkipWizard()};
@@ -2128,9 +2128,18 @@ ACT['cov-skip-back']=async()=>{state.cov.skipMode=false;await showCoverage()};
 ACT['cov-skip-find']=async()=>{const c=state.cov;c.skipSearch=$('#covSkipSearch')?.value.trim()||'';c.skipOffset=0;await showSkipWizard()};
 ACT['cov-skip-prev']=async()=>{const c=state.cov;c.skipOffset=Math.max(0,(c.skipOffset||0)-50);await showSkipWizard()};
 ACT['cov-skip-next']=async()=>{const c=state.cov;if(c.skipOffset+50>=Number(c.skipData?.total_filtered||0))return;c.skipOffset+=50;await showSkipWizard()};
-CHG['cov-skip-pick']=el=>{const c=state.cov;if(el.checked){if(c.skipSelected.size>=50&&!c.skipSelected.has(el.value)){el.checked=false;toast('Maksimal 50 item per konfirmasi.',true);return;}c.skipSelected.set(el.value,el.dataset.name);}else c.skipSelected.delete(el.value);covSkipUiUpdate()};
-CHG['cov-skip-page-check']=async el=>{const c=state.cov;for(const x of c.skipData?.items||[]){if(!el.checked)c.skipSelected.delete(x.item_key);else if(c.skipSelected.has(x.item_key)||c.skipSelected.size<50)c.skipSelected.set(x.item_key,x.item_name);}await showSkipWizard()};
-ACT['cov-skip-page']=async()=>{const c=state.cov;for(const x of c.skipData?.items||[]){if(c.skipSelected.size>=50)break;c.skipSelected.set(x.item_key,x.item_name);}await showSkipWizard()};
+CHG['cov-skip-pick']=el=>{const c=state.cov;if(el.checked)c.skipSelected.set(el.value,el.dataset.name);else c.skipSelected.delete(el.value);covSkipUiUpdate()};
+CHG['cov-skip-page-check']=async el=>{const c=state.cov;for(const x of c.skipData?.items||[]){if(!el.checked)c.skipSelected.delete(x.item_key);else c.skipSelected.set(x.item_key,x.item_name);}await showSkipWizard()};
+ACT['cov-skip-page']=async()=>{const c=state.cov;for(const x of c.skipData?.items||[])c.skipSelected.set(x.item_key,x.item_name);await showSkipWizard()};
+ACT['cov-skip-all']=async()=>{
+ const c=state.cov,total=Number(c.skipData?.total_filtered||0);
+ if(!total)return toast('Tidak ada item untuk dipilih.',true);
+ if(total>SKIP_MAX)throw Error(`Lebih dari ${n(SKIP_MAX)} item. Persempit pencarian.`);
+ if(total>200&&!confirm(`Pilih semua ${n(total)} item hasil pencarian?`))return;
+ const rows=await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.skipSearch||''},x=>[x.item_key,x.item_name]);
+ rows.forEach(([k,v])=>c.skipSelected.set(k,v));
+ await showSkipWizard();toast(`${n(rows.length)} item hasil pencarian dipilih.`);
+};
 ACT['cov-skip-clear']=async()=>{state.cov.skipSelected.clear();await showSkipWizard()};
 CHG['cov-skip-reason']=el=>{state.cov.skipReason=el.value};
 ACT['cov-skip-submit']=async()=>{
@@ -2138,7 +2147,8 @@ ACT['cov-skip-submit']=async()=>{
  if(!canSkipStore())throw Error('Anda tidak memiliki akses Lewati Item.');
  if(state.me.role==='store'&&c.store!==state.me.store_code)throw Error('Akun Store hanya boleh memproses tokonya sendiri.');
  const items=[...(c.skipSelected?.keys()||[])];
- if(items.length<1||items.length>50)throw Error('Pilih 1 sampai 50 item terlebih dahulu.');
+ if(items.length<1)throw Error('Pilih item terlebih dahulu.');
+ if(items.length>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per konfirmasi.`);
  const reasonCode=$('#covSkipReason')?.value||c.skipReason;
  const note=($('#covSkipNote')?.value??c.skipNote??'').trim();
  c.skipNote=note;c.skipReason=reasonCode;
@@ -2147,8 +2157,14 @@ ACT['cov-skip-submit']=async()=>{
  if(reasonCode==='LAINNYA'&&note.length<8)throw Error('Alasan lain wajib ditulis, minimal 8 karakter.');
  const reason=(reasonCode==='LAINNYA'?note:(preset[1]+(note?' — '+note:''))).slice(0,500);
  if(reason.length<8)throw Error('Alasan minimal 8 karakter.');
- if(!confirm(`Konfirmasi Lewati ${n(items.length)} item di ${labelStore(c.store)}?\n\n${items.slice(0,6).map(x=>'• '+(c.skipSelected.get(x)||x)).join('\n')}${items.length>6?`\n... dan ${n(items.length-6)} item lain`:''}\n\nAlasan: ${reason}\n\nTindakan ini menyelesaikan cakupan tanpa mengubah stok fisik, hasil Counting, selisih, atau BA.`))return;
- const out=await rpc('skip_items',{p_store:c.store,p_items:items,p_reason:reason});
+ if(!confirm(`Konfirmasi Lewati ${n(items.length)} item di ${labelStore(c.store)}?\n\n${items.slice(0,6).map(x=>'• '+(c.skipSelected.get(x)||x)).join('\n')}${items.length>6?`\n... dan ${n(items.length-6)} item lain`:''}\n\nAlasan: ${reason}${items.length>SKIP_BATCH?`\n\nDiproses otomatis dalam ${n(Math.ceil(items.length/SKIP_BATCH))} paket @${SKIP_BATCH} item.`:''}\n\nTindakan ini menyelesaikan cakupan tanpa mengubah stok fisik, hasil Counting, selisih, atau BA.`))return;
+ let out;
+ try{out=await skipInBatches(c.store,items,reason);}
+ catch(e){
+  // Hapus dari pilihan item yang sudah terkirim di paket sukses agar tidak dikirim ulang.
+  if(e.partial)items.slice(0,e.partial.sent).forEach(k=>c.skipSelected.delete(k));
+  c.skipOffset=0;await showSkipWizard();throw e;
+ }
  c.skipSelected.clear();c.skipNote='';c.skipOffset=0;
  await showSkipWizard();toast(`${n(out.skipped)} item berhasil dilewati. Terhitung dalam cakupan, bukan hasil hitung fisik.`);
 };
@@ -2179,15 +2195,18 @@ async function covOverride(items,action,useFilter=false){
   covClearSelection();toast(`${n(out.changed)} item diperbarui sesuai filter.`);await showCoverage();return;
  }
  if(!items.length)return toast('Pilih item lebih dahulu.',true);
- if(items.length>50)throw Error('Maksimal 50 item pilihan manual. Gunakan mode Semua Hasil Filter untuk jumlah lebih banyak.');
- const label=items.length===1?items[0]:`${items.length} item`;
+ if(items.length>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan.`);
+ const label=items.length===1?items[0]:`${n(items.length)} item`;
  let reason='';
  if(action==='UNLOCK'){
   reason=prompt(`Alasan membuka kunci ${label} untuk satu SO tambahan (minimal 5 karakter):`)||'';
   if(!reason)return;
   if(reason.trim().length<5)throw Error('Alasan minimal 5 karakter.');
  }else if(!confirm(`Cabut izin membuka kunci untuk ${label}?`))return;
- const out=await rpc('item_lock_override',{p_store:c.store,p_items:items,p_action:action,p_reason:reason});
+ let changed=0;
+ try{for(let i=0;i<items.length;i+=SKIP_BATCH){const o=await rpc('item_lock_override',{p_store:c.store,p_items:items.slice(i,i+SKIP_BATCH),p_action:action,p_reason:reason});changed+=Number(o?.changed||0);}}
+ catch(e){await showCoverage();throw Error(`${n(changed)} item sudah diproses sebelum gagal: ${e.message}`);}
+ const out={changed};
  covClearSelection();toast(action==='UNLOCK'?`${n(out.changed)} item dibuka untuk SO berikutnya.`:`${n(out.changed)} izin dicabut.`);
  await showCoverage();
 }
@@ -2196,19 +2215,56 @@ ACT['cov-lock']=el=>covOverride([el.dataset.sku],'LOCK');
 ACT['cov-unlock-selected']=()=>covOverride([...state.cov.sel||[]],'UNLOCK',true);
 ACT['cov-lock-selected']=()=>covOverride([...state.cov.sel||[]],'LOCK',true);
 // LEWATI untuk menyelesaikan cakupan, tanpa pernah mengubah angka stok/hasil fisik.
-// Tindakan dibatasi 50 item per transaksi, tidak dapat memakai seluruh hasil filter sekaligus.
+// v49: jumlah pilihan tidak dibatasi 50. Aplikasi mengirim otomatis per paket 50 item
+// (batas aman per transaksi database), berurutan, dan berhenti jika ada paket yang gagal.
+const SKIP_BATCH=50,SKIP_MAX=10000;
+async function skipInBatches(store,items,reason){
+ const total=items.length,parts=Math.ceil(total/SKIP_BATCH);let skipped=0,sent=0;
+ for(let i=0;i<total;i+=SKIP_BATCH){
+  const chunk=items.slice(i,i+SKIP_BATCH),part=i/SKIP_BATCH+1;
+  if(parts>1)toast(`Memproses Lewati paket ${n(part)}/${n(parts)} (${n(sent)}/${n(total)} item)…`);
+  try{const out=await rpc('skip_items',{p_store:store,p_items:chunk,p_reason:reason});skipped+=Number(out?.skipped||0);sent+=chunk.length;}
+  catch(e){const ex=new Error(`${n(skipped)} item sudah berhasil dilewati (${n(part-1)} dari ${n(parts)} paket). Paket ${n(part)} gagal: ${e.message}`);ex.partial={skipped,sent};throw ex;}
+ }
+ return {skipped,sent,parts};
+}
+// Ambil seluruh hasil (semua halaman) dari RPC yang memakai p_offset/p_limit.
+async function fetchAllPages(name,args,pick){
+ const out=[];let offset=0,total=Infinity,guard=0;
+ while(offset<total&&guard++<500){
+  const d=await rpc(name,{...args,p_offset:offset,p_limit:SKIP_BATCH});
+  const rows=d?.items||[];total=Number(d?.total_filtered??0);
+  if(!rows.length)break;rows.forEach(x=>out.push(pick(x)));offset+=rows.length;
+  if(out.length>SKIP_MAX)throw Error(`Lebih dari ${n(SKIP_MAX)} item. Persempit filter/pencarian.`);
+ }
+ return out;
+}
 async function covSkip(items){
  if(!isAdmin())throw Error('Lewati hanya untuk Master/Admin.');
  const c=state.cov;
- if(c.selectMode==='FILTER')throw Error('Untuk Lewati, pilih maksimal 50 item (mode Beberapa atau Halaman) agar dapat diverifikasi satu per satu.');
+ let ignored=0;
+ if(c.selectMode==='FILTER'){
+  // Semua hasil filter: ambil seluruh item filter, lalu ambil hanya yang memang bisa dilewati
+  // (stok sistem 0 dan tidak dalam SO aktif) dari daftar kandidat Lewati toko.
+  const count=Number(c.data?.total_filtered||0);
+  if(!count)return toast('Tidak ada item pada hasil filter.',true);
+  if(count>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan. Persempit filter.`);
+  toast(`Mengumpulkan ${n(count)} item hasil filter…`);
+  const filtered=await fetchAllPages('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search},x=>x.sku);
+  const cand=new Set(await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.search||''},x=>x.item_key));
+  items=filtered.filter(x=>cand.has(x));ignored=filtered.length-items.length;
+  if(!items.length)return toast(`Tidak ada item yang bisa dilewati pada hasil filter ini (${n(filtered.length)} item diperiksa; harus stok sistem 0 dan tanpa SO aktif).`,true);
+ }
  if(!items.length)return toast('Pilih item terlebih dahulu.',true);
- if(items.length>50)throw Error('Maksimal 50 item per tindakan.');
- const reason=prompt(`Alasan item tidak tersedia di toko ${labelStore(c.store)} untuk ${items.length} item (minimal 8 karakter):`);
+ if(items.length>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan.`);
+ const reason=prompt(`Alasan item tidak tersedia di toko ${labelStore(c.store)} untuk ${n(items.length)} item (minimal 8 karakter):`);
  if(reason===null)return;
  if(reason.trim().length<8)throw Error('Alasan Lewati minimal 8 karakter.');
- if(!confirm(`Tandai ${items.length} item sebagai DILEWATI untuk menyelesaikan rasio cakupan? HANYA item dengan stok sistem 0 dan tidak berada dalam jadwal/SO aktif. Tidak menghitung fisik, tidak membuat selisih, BA, atau hasil Counting.`))return;
- const out=await rpc('skip_items',{p_store:c.store,p_items:items,p_reason:reason.trim()});
- covClearSelection();toast(`${n(out.skipped)} item dilewati. Rasio cakupan tercatat terpisah dari SO fisik.`);await showCoverage();
+ const parts=Math.ceil(items.length/SKIP_BATCH);
+ if(!confirm(`Tandai ${n(items.length)} item sebagai DILEWATI untuk menyelesaikan rasio cakupan?${ignored?`\n(${n(ignored)} item lain pada filter diabaikan karena masih berstok / masuk SO aktif.)`:''}${parts>1?`\n\nDiproses otomatis dalam ${n(parts)} paket @${SKIP_BATCH} item.`:''}\n\nHANYA item dengan stok sistem 0 dan tidak berada dalam jadwal/SO aktif. Tidak menghitung fisik, tidak membuat selisih, BA, atau hasil Counting.`))return;
+ try{const out=await skipInBatches(c.store,items,reason.trim());
+  covClearSelection();toast(`${n(out.skipped)} item dilewati. Rasio cakupan tercatat terpisah dari SO fisik.`);
+ }finally{await showCoverage();}
 }
 ACT['cov-skip']=el=>covSkip([el.dataset.sku]);
 ACT['cov-skip-selected']=()=>covSkip([...state.cov.sel||[]]);
