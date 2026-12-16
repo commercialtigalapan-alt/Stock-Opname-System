@@ -1529,3 +1529,24 @@ tr.repeat-row>td{background:#fff7f7;padding:6px 10px 12px;white-space:normal}
 .repeat-banner .repeat-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}
 .repeat-table td{vertical-align:top}
 .repeat-note.needs-reason{border-color:#f87171;background:#fef2f2}
+
+/* v50: banner versi baru, link Drive, Ringkasan SO, Versi Aplikasi, Arsip Drive */
+.upd-banner{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:min(760px,calc(100vw - 24px));background:#111827;color:#fff;padding:10px 14px;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:13px}
+.upd-banner b{color:#fde68a}
+.drive-link{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:3px 9px;border-radius:999px;background:#eef6ff;color:#1d4ed8;font-size:11px;font-weight:800;text-decoration:none;white-space:nowrap}
+.drive-link:hover{background:#dbeafe}
+.drive-card .card-head{align-items:center}
+.sum-meta{margin-top:6px}
+.ver-store{border:1px solid #eef0f4;border-radius:12px;margin:8px 0;padding:0 12px}
+.ver-store summary{padding:10px 0}
+.ver-latest{font-size:16px!important;word-break:break-all}
+.txt-red{color:#b91c1c}
+.drv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:10px}
+.drv-grid>div{display:flex;flex-direction:column;gap:3px;background:#f9fafb;border-radius:10px;padding:10px}
+.drv-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:10px 0}
+.drv-form label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;font-weight:700}
+.drv-form label.chk{flex-direction:row;align-items:center;font-weight:600}
+.drv-token{display:flex;flex-direction:column;gap:8px}
+.drv-token code{display:block;word-break:break-all;background:#fff;border:1px dashed #fca5a5;padding:8px;border-radius:8px;font-size:12px}
+.drv-steps{margin:8px 0 12px 18px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5}
+.drive-card a.btn,.drive-card a.btn:hover{text-decoration:none}
