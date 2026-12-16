@@ -20,6 +20,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check frontend JavaScript syntax
         run: node --check site/app.js
+      - name: Write version.json and cache-busting from APP_VERSION (v50)
+        run: |
+          VER=$(grep -oE "APP_VERSION='[^']+'" site/app.js | head -1 | cut -d"'" -f2)
+          test -n "$VER"
+          echo "{\"version\":\"$VER\",\"built_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > site/version.json
+          sed -i -E "s/(app\.js|style\.css)\?v=[^\"]+/\1?v=$VER/g" site/index.html
+          cat site/version.json
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site
