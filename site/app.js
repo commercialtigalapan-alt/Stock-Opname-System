@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261216-v050';
+export const APP_VERSION='20261217-v051';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -715,7 +715,7 @@ async function showSchedule(){
  <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. SO yang sudah APPROVED tampil sesuai rentang tanggal yang dipilih.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
-   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}${driveBadge(links[r.id],r)}</td><td class="num">${n(r.scope_count)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}${driveBadge(links[r.id],r)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
   </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
@@ -727,6 +727,7 @@ CHG['sch-filter']=async el=>{state.sch.store=el.value;await showSchedule()};
 // Tidak membuka item terkunci, membuat jadwal baru, atau menghapus histori.
 async function startScheduledSafely(cycleId,storeCode){
  let d;
+ const row=(state.sch.rows||[]).find(r=>r.id===cycleId)||(state.count.cycles||[]).find(r=>r.id===cycleId)||(state.count.rows||[]).find(r=>r.id===cycleId);
  try{d=await rpc('schedule_check',{p_cycle:cycleId})}
  catch(err){
   if(/schedule_check|schema cache|could not find the function/i.test(err.message||''))
@@ -745,13 +746,17 @@ async function startScheduledSafely(cycleId,storeCode){
   alert(`Jadwal belum dapat dimulai. Dari ${n(total)} item, tidak ada yang masih bisa di-SO.${detail.length?'\nPenyebab: '+detail.join(', ')+'.':''}\n\nJadwal tidak dihapus dan rasio tidak diubah. Silakan Edit untuk memilih ulang item yang memenuhi syarat.`);
   return {started:false,needsEdit:true};
  }
- const message=removed
+ // v51: Grand SO otomatis memasukkan semua item; item terkunci putaran tidak lagi dikeluarkan.
+ const g=grandAllItems(row)?await g51Rpc('grand_preview',{p_store:d?.store_code||storeCode,p_date:row.planned_date||null,p_cycle:cycleId}).catch(()=>null):null;
+ const message=g
+  ?`Mulai Grand SO?\n\nSemua item: ${n(g.total)}\nSelesai otomatis dari Partial: ${n(g.grand_auto===false?0:g.auto_count)}\nPerlu dihitung: ${n(g.grand_auto===false?g.total:g.need_count)}${Number(g.busy_count)?`\n(${n(g.busy_count)} item sedang di SO lain, tidak dimasukkan)`:''}\n\nStok sistem diambil dari inventory saat ini.`
+  :removed
   ?`Jadwal semula: ${n(total)} item.\nBisa diproses sekarang: ${n(ready)} item.\nTidak dapat dimasukkan: ${n(removed)} item (${detail.join(', ')}).\n\nLanjutkan dengan ${n(ready)} item yang valid? Item lain dikeluarkan dari jadwal ini dan perubahan dicatat di Audit. SO lama tidak diubah.`
   :`Mulai SO dengan ${n(ready)} item? Stok sistem diambil dari inventory saat ini.`;
  if(!confirm(message))return {started:false,needsEdit:false};
  const out=await rpc('start_cycle_checked',{p_cycle:cycleId,p_signature:d.signature});
  if(!out?.cycle_id)throw Error('Server belum mengonfirmasi SO dimulai. Periksa status jadwal sebelum mengulangi.');
- toast(removed?`SO dimulai: ${n(out.started_count)} item. ${n(out.excluded_count)} item tak valid tidak dimasukkan.`:'SO dimulai. Lanjutkan Counting.');
+ toast(g?`Grand SO dimulai. Item dari Partial sudah selesai otomatis.`:removed?`SO dimulai: ${n(out.started_count)} item. ${n(out.excluded_count)} item tak valid tidak dimasukkan.`:'SO dimulai. Lanjutkan Counting.');
  return {started:true,out};
 }
 ACT['sch-start']=async el=>{
@@ -766,6 +771,73 @@ ACT['sch-del']=async el=>{
  state.count.sel.delete(el.dataset.id);await render();
 };
 ACT['b-open']=async el=>openBuilder(el.dataset.type,null);
+
+/* ---------- v51: Grand SO otomatis semua item + selesai otomatis dari Partial ---------- */
+let g51Available=true;
+const g51Missing=ex=>ex&&(ex.code==='PGRST202'||/could not find the function|schema cache|does not exist/i.test(ex.message||''));
+async function g51Rpc(name,args){
+ if(!g51Available)return null;
+ try{return await rpc(name,args)}
+ catch(ex){if(g51Missing(ex)){g51Available=false;state.online=true;return null}throw ex}
+}
+// Sama dengan tsi_so_g51_is_all di SQL: Grand tanpa category/item/tim = semua item
+function grandAllItems(r){
+ if(!r||r.so_type!=='GRAND')return false;
+ const rule=r.scope_rule,teams=r.team_map;
+ const emptyArr=v=>!Array.isArray(v)||!v.length;
+ return (!rule||typeof rule!=='object'||(emptyArr(rule.categories)&&emptyArr(rule.skus)))&&emptyArr(teams);
+}
+const invCount=code=>state.dashboard.find(x=>x.code===code)?.inventory_count;
+function scopeCountCell(r){
+ if(r.status==='SCHEDULED'&&grandAllItems(r)){
+  const inv=invCount(r.store_code);
+  return `<span title="Grand SO otomatis: semua item inventory dimasukkan saat Proses">${inv!=null?n(inv):n(r.scope_count)}</span><br><small class="muted">semua item</small>`;
+ }
+ return n(r.scope_count);
+}
+function grandPreviewHTML(g,auto){
+ if(!g)return '';
+ const parts=(g.partials||[]);
+ return `<div class="g51-box">
+  <div class="g51-stats"><div><small>Semua item</small><b>${n(g.total)}</b></div><div class="ok"><small>Selesai otomatis (Partial)</small><b>${n(auto?g.auto_count:0)}</b></div><div><small>Perlu dihitung</small><b>${n(auto?g.need_count:g.total)}</b></div></div>
+  ${Number(g.busy_count)?`<div class="small muted">${n(g.busy_count)} item sedang dihitung di SO lain (COUNTING) dan tidak dimasukkan.</div>`:''}
+  ${auto&&parts.length?`<div class="small muted">Dari Partial SO sejak ${fmtDate(g.since)}: ${parts.map(p=>`${fmtDate(p.date)} (${n(p.count)} item)`).join(', ')}.</div>`:''}
+  ${auto&&!parts.length?`<div class="small muted">Belum ada Partial SO yang SUBMIT/APPROVED sejak ${fmtDate(g.since)}. Semua item dihitung.</div>`:''}
+ </div>`;
+}
+// Counting: tandai item yang selesai otomatis dari Partial
+async function decorateCountAuto(data){
+ try{
+  const box=$('#g51Banner');
+  const skus=(data.items||[]).map(x=>x.sku);
+  const res=await g51Rpc('grand_auto_info',{p_cycle:data.cycle_id,p_skus:skus});
+  if(!res||state.count.data!==data)return;
+  state.count.auto=res;
+  if(!res.grand)return;
+  if(box&&Number(res.auto_count)>0){
+   const src=(res.sources||[]).map(p=>`${fmtDate(p.date)} (${n(p.count)})`).join(', ');
+   box.innerHTML=`<div class="note success g51-banner"><b>✓ ${n(res.auto_count)} item selesai otomatis dari Partial SO</b>${src?` · ${src}`:''}. Item ini tidak perlu dihitung ulang (TALLY, qty = stok sistem). ${state.count.filter!=='PENDING'?'<button class="link-btn" data-act="g51-pending">Tampilkan hanya yang Belum Lengkap</button>':''}</div>`;
+  }
+  const edit=data.status==='COUNTING'||data.status==='RECOUNT';
+  const rows=res.rows||{};
+  for(const x of data.items){
+   const d=rows[x.sku];if(!d)continue;
+   const tr=rowBySku('#countTable',x.sku);if(!tr||tr.classList.contains('g51-auto'))continue;
+   tr.classList.add('g51-auto');
+   tr.querySelectorAll('input').forEach(i=>i.disabled=true);
+   tr.querySelectorAll('.calc-btn').forEach(b=>b.hidden=true);
+   tr.querySelector('.nm-sub')?.insertAdjacentHTML('beforeend',`<span class="g51-tag" title="Sudah di-SO pada Partial SO ${escapeHTML(fmtDate(d))}">✓ Partial ${escapeHTML(fmtShort(d))}</span>${edit?'<button class="link-btn g51-recount" data-act="g51-recount">Hitung ulang</button>':''}`);
+  }
+ }catch(ex){console.warn('Grand otomatis (Counting):',ex)}
+}
+ACT['g51-pending']=async()=>{const q=state.count;q.filter='PENDING';q.offset=0;await loadCount()};
+ACT['g51-recount']=async el=>{
+ const tr=el.closest('tr[data-sku]');if(!tr)return;
+ if(!confirm('Hitung ulang item ini? Angka yang diisi toko akan menggantikan hasil otomatis dari Partial SO.'))return;
+ tr.classList.remove('g51-auto');tr.querySelectorAll('input').forEach(i=>i.disabled=false);
+ tr.querySelectorAll('.calc-btn').forEach(b=>b.hidden=false);el.remove();
+ tr.querySelector('[data-pos="display"]')?.focus();
+};
 
 /* ---------- Builder Partial / Grand SO ----------
    cats: Map(kategori -> Set(warna terpilih)). Set berisi pilihan eksplisit; null = belum dimuat (dianggap semua).
@@ -802,7 +874,7 @@ function teamsPayload(b){return b.teams.map(t=>({name:(t.name||'').trim()||'Tim'
 function openBuilder(type,cycle){
  const sc=state.sch;const edit=!!cycle;
  const b={mode:edit?'edit':'create',cycleId:cycle?.id||null,type:edit?cycle.so_type:(type||'GRAND'),store:edit?cycle.store_code:(sc.store||state.store||state.stores[0]?.code||''),
-  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:''};
+  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
  if(edit){
   b.scope=scopeFromRule(cycle.scope_rule);
   b.teams=(cycle.team_map||[]).map(t=>({name:t.name,scope:scopeFromRule(t.rule)}));
@@ -840,6 +912,7 @@ ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;
 ACT['b-mode']=async el=>{const b=state.builder;if(!b)return;b.scopeMode=el.dataset.v;if(b.scopeMode==='TEAMS'&&!b.teams.length)b.teams.push({name:'POS 1',scope:newScope()});await renderScope()};
 CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';await renderScope()};
 CHG['b-field']=()=>schedulePreview();
+CHG['b-auto-partial']=el=>{const b=state.builder;if(!b)return;b.autoPartial=el.checked;updatePreview()};
 
 async function ensureStats(b,cats){
  const need=cats.filter(c=>!b.stats.has(c)||b.statsErrors?.has(c));
@@ -940,7 +1013,7 @@ function updateCatSummary(){
 }
 async function renderScope(){
  const b=state.builder;if(!b)return;const box=$('#bScope');if(!box)return;
- const modes=[['ALL','Otomatis: Sisa SO'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
+ const modes=[['ALL',b.type==='GRAND'?'Otomatis: Semua Item':'Otomatis: Sisa SO'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
  if(!modes.some(m=>m[0]===b.scopeMode))b.scopeMode=modes[0][0];
  if(!b.catList){b.catList=await rpc('categories',{p_store:b.store})}
  if(state.builder!==b)return;
@@ -952,7 +1025,9 @@ async function renderScope(){
  const modeSeg=`<div class="field"><span>Cara SO *</span><div class="seg">${modes.map(([v,l])=>`<button class="${b.scopeMode===v?'on':''}" data-act="b-mode" data-v="${v}">${l}</button>`).join('')}</div></div>`;
  let body='';
  if(b.scopeMode==='ALL'){
-  body=`<div class="scope-box"><b>Otomatis: hanya item yang masih wajib SO pada putaran toko</b><p class="small muted">Item yang rasionya sudah lebih tinggi tidak dimasukkan ke jadwal selama masih ada item tertinggal di toko. Jika seluruh item telah menyelesaikan putaran, putaran berikutnya tersedia otomatis. Untuk memilih sebagian, buka Category &amp; Warna atau Bagi per Tim/POS.</p><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
+  if(b.type==='GRAND')body=`<div class="scope-box"><b>Otomatis: SEMUA item inventory toko</b><p class="small muted">Saat Proses, seluruh item inventory dimasukkan ke Grand SO (tidak dibatasi putaran). Item yang sedang dihitung di SO lain yang masih berjalan tidak dimasukkan.</p>
+   <label class="g51-check"><input type="checkbox" data-change="b-auto-partial" ${b.autoPartial?'checked':''}/> <span><b>Selesaikan otomatis item yang sudah di-SO pada Partial SO</b><br><small class="muted">Item dari Partial SO berstatus SUBMIT/APPROVED sejak Grand SO terakhir (maks. 90 hari) langsung selesai: qty = stok sistem, status TALLY, tidak perlu dihitung ulang. Toko tetap bisa menekan "Hitung ulang" per item.</small></span></label></div>`;
+  else body=`<div class="scope-box"><b>Otomatis: hanya item yang masih wajib SO pada putaran toko</b><p class="small muted">Item yang rasionya sudah lebih tinggi tidak dimasukkan ke jadwal selama masih ada item tertinggal di toko. Jika seluruh item telah menyelesaikan putaran, putaran berikutnya tersedia otomatis. Untuk memilih sebagian, buka Category &amp; Warna atau Bagi per Tim/POS.</p><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
  }else if(b.scopeMode==='SCOPE'){
   body=`<div class="scope-box">
     <div class="scope-head"><b>Category & Warna</b>
@@ -1030,22 +1105,29 @@ async function updatePreview(){
    info={count:teamRes.count,sample:[]};
   }else if(b.scopeMode==='SCOPE'){
    info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:ruleOf(b.scope,b.stats)});
+  }else if(b.type==='GRAND'){
+   const g=await g51Rpc('grand_preview',{p_store:store,p_date:date||null,p_cycle:b.cycleId});
+   if(g){b.grand=g;info={count:g.total,sample:[]};
+    if(b.mode==='edit'&&!b.autoLoaded&&typeof g.grand_auto==='boolean'){b.autoLoaded=true;b.autoPartial=g.grand_auto;const cb=$('#bScope [data-change="b-auto-partial"]');if(cb)cb.checked=g.grand_auto}}
+   else{b.grand=null;info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:autoPendingRule(b)});err='SQL 051 belum dijalankan: Grand SO masih memakai sisa putaran. Jalankan 202612170051_grand_otomatis_partial.sql.'}
   }else{
    info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:autoPendingRule(b)});
   }
  }catch(ex){err=ex.message}
+ const gAll=b.scopeMode==='ALL'&&b.type==='GRAND'&&b.grand;
  if(state.builder!==b||seq!==b.previewSeq||!$('#bPreview'))return;
  b.previewResult={store,mode:b.scopeMode,count:Number(info.count)||0,error:err};
  if(teamRes){teamRes.teams.forEach((t,i)=>{const el=$('#tc'+i);if(el)el.textContent=`${n(t.count)} item`})}
- const desc=b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} Item manual`:`${n(b.teams.length)} tim/POS`;
+ const desc=gAll?'Grand SO: semua item inventory':b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} Item manual`:`${n(b.teams.length)} tim/POS`;
  $('#bPreview').innerHTML=`<div class="prev">
    <div class="prev-stats"><div><small>Toko</small><b>${escapeHTML(labelStore(store))}</b></div><div><small>Jenis</small><b>${b.type==='GRAND'?'Grand SO':'Partial SO'}</b></div><div><small>Tanggal</small><b>${fmtDate(date)}</b></div><div><small>Jam</small><b>${start||'—'}${end?' – '+end:''}</b></div></div>
    <div class="prev-big"><small>item yang di-SO</small><b>${n(info.count)}</b><span>${desc}</span></div>
+   ${gAll?grandPreviewHTML(b.grand,b.autoPartial):''}
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
    ${err?`<div class="note warning">${escapeHTML(err)}</div>`:''}
    ${!err&&Number(info.count)===0?'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
    ${info.sample?.length?`<div class="sku-cloud">${info.sample.map(s=>`<span class="sku-chip mono">${escapeHTML(s)}</span>`).join('')}${info.count>info.sample.length?`<span class="small muted">+${n(info.count-info.sample.length)} lainnya</span>`:''}</div>`:''}
-   <div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>
+   ${gAll?'':`<div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>`}
    <div class="note info small">Stok sistem diambil saat SO dimulai (Proses). Jika inventory di-upload ulang, system ikut diperbarui sampai SO di-SUBMIT. Setelah SUBMIT, system dikunci dan hanya bisa diubah SPV/Admin di menu Validasi.</div>
  </div>`;
 }
@@ -1080,24 +1162,30 @@ ACT['b-save']=async()=>{
  // preview asynchronous yang bisa ketinggalan pilihan terakhir.
  const statusEl=$('#bSaveStatus');if(statusEl)statusEl.textContent='Memeriksa item eligible...';
  try{
-  const p=b.scopeMode==='TEAMS'
+  const gAll=b.scopeMode==='ALL'&&b.type==='GRAND';
+  const g=gAll?await g51Rpc('grand_preview',{p_store:store,p_date:date,p_cycle:b.cycleId}):null;
+  const p=g?{count:g.total}:b.scopeMode==='TEAMS'
     ?await rpc('teams_preview',{p_store:store,p_teams})
     :await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:b.scopeMode==='ALL'?autoPendingRule(b):p_rule});
   const count=Number(p?.count)||0;
+  const gMsg=g?`\n\nSemua item: ${n(g.total)}\nSelesai otomatis dari Partial: ${n(b.autoPartial?g.auto_count:0)}\nPerlu dihitung: ${n(b.autoPartial?g.need_count:g.total)}`:'';
+  const setAuto=async id=>{if(b.type!=='GRAND'||!id)return;try{await g51Rpc('grand_auto_set',{p_cycle:id,p_enabled:!!b.autoPartial})}catch(e){toast('Pengaturan otomatis Partial gagal disimpan: '+e.message,true)}};
   if(count<1)throw Error('Jadwal belum dibuat: 0 item bisa di-SO pada pilihan ini. Buka Cakupan Item untuk memeriksa penguncian atau pilih warna/item lain.');
   if(b.mode==='create'){
-   if(!confirm(`Buat jadwal ${b.type==='GRAND'?'Grand':'Partial'} SO untuk ${labelStore(store)} pada ${date} dengan ${n(count)} item?`)){
+   if(!confirm(`Buat jadwal ${b.type==='GRAND'?'Grand':'Partial'} SO untuk ${labelStore(store)} pada ${date} dengan ${n(count)} item?${gMsg}`)){
     if(statusEl)statusEl.textContent='Pembuatan dibatalkan.';return;
    }
    if(statusEl)statusEl.textContent='Menyimpan jadwal ke database...';
    const out=await rpc('schedule_create',{p_store:store,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    if(!out?.cycle_id||!(Number(out.scope_count)>0))throw Error('Server belum mengonfirmasi nomor/jumlah item jadwal. Periksa daftar sebelum mengulangi Create agar tidak duplikat.');
+   await setAuto(out.cycle_id);
    state.sch.folders=state.sch.folders||{};
    state.sch.folders[store]=true;
    state.sch.store=store; // tampilkan toko tempat jadwal baru benar-benar tersimpan
    state.sch.justCreated={id:out.cycle_id,store,date};
   }else{
    await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
+   await setAuto(b.cycleId);
    state.sch.folders=state.sch.folders||{};state.sch.folders[store]=true;state.sch.store=store;
   }
   closeBuilder();
@@ -1138,8 +1226,8 @@ function current(){return state.dashboard.find(x=>x.code===state.store)||null}
 const OPEN_ST=['SCHEDULED','COUNTING','RECOUNT','SUBMITTED'];
 const CYC_LAB={SCHEDULED:'Terjadwal',COUNTING:'Counting',RECOUNT:'Recount',SUBMITTED:'Validasi SPV'};
 async function countTarget(){
- const all=await rpc('schedule_list',{p_store:state.store||null});
- const list=(all||[]).filter(r=>OPEN_ST.includes(r.status));
+ const all=assignNo((await rpc('schedule_list',{p_store:state.store||null}))||[]);
+ const list=all.filter(r=>OPEN_ST.includes(r.status));
  state.count.cycles=list;
  let t=list.find(r=>r.id===state.count.cycle);
  if(!t)t=list.find(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status))||list[0]||null;
@@ -1194,7 +1282,7 @@ function countActions(r){
  else{a.push(btn('Lanjut Counting','count-open','primary',{store:r.store_code,cycle:r.id}));if(canManage())a.push(btn('Hapus','sch-del','danger',{id:r.id}))}
  return a.join('');
 }
-function cntListRowHTML(r){const c=state.count;return `<tr><td><input type="checkbox" data-change="c-chk" value="${r.id}" ${c.sel.has(r.id)?'checked':''} ${canManage()?'':'disabled'}/></td><td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="actions">${countActions(r)}</td></tr>`}
+function cntListRowHTML(r){const c=state.count;return `<tr><td><input type="checkbox" data-change="c-chk" value="${r.id}" ${c.sel.has(r.id)?'checked':''} ${canManage()?'':'disabled'}/></td><td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${countActions(r)}</td></tr>`}
 function drawCountRows(){
  const c=state.count;const q=(c.listQ||'').trim().toLowerCase();
  const rows=c.rows.filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
@@ -1236,7 +1324,7 @@ async function loadCount(cid){
  const options=[['ALL','Semua Item'],['PENDING','Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']].map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
  const teams=data.teams||[];
  const teamSel=teams.length?`<select id="countTeam" class="input" data-change="count-team"><option value="">Semua Tim / POS</option>${teams.map(t=>`<option value="${escapeHTML(t)}" ${t===q.team?'selected':''}>${escapeHTML(t)}</option>`).join('')}</select>`:'';
- $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div class="card">
+ $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div><div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?btn('Submit Counting','count-submit','dark'):''}</div>
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
   <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([,l])=>`<th class="num">${l}</th>`).join('')}<th class="num">Total</th><th>Alasan (wajib jika selisih)</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
@@ -1248,6 +1336,7 @@ async function loadCount(cid){
  if(edit)restoreCountDraft(data.cycle_id);
  renderPresence();
  decorateCountRepeat(data);
+ decorateCountAuto(data);
 }
 function statusCell(status,reason){
  const warn=status==='SELISIH'&&!String(reason||'').trim();
