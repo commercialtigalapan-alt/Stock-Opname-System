@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261219-v052';
+export const APP_VERSION='20261219-v053';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -696,6 +696,8 @@ async function showSchedule(){
  const [listRaw,links]=await Promise.all([rpc('schedule_list',{p_store:sc.store||null}),driveLinks(sc.store||null)]);
  const rows=assignNo(listRaw);
  sc.rows=rows;
+ const gIds=rows.filter(r=>r.so_type==='GRAND'&&r.status!=='APPROVED').map(r=>r.id);
+ const meta=gIds.length?(await g53Rpc('cycle_meta',{p_cycles:gIds}).catch(()=>null))||{}:{};
  const created=sc.justCreated;
  if(created && rows.some(r=>r.id===created.id)){sc.folders=sc.folders||{};sc.folders[created.store]=true}
  // v52: SO yang sudah selesai (APPROVED) tidak ditampilkan di Create Schedule agar daftar tetap pendek.
@@ -714,7 +716,7 @@ async function showSchedule(){
  <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. Hanya SO yang belum selesai yang tampil. SO yang sudah APPROVED dipindah ke Export, Ringkasan SO, dan Berita Acara.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
-   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}${driveBadge(links[r.id],r)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}${driveBadge(links[r.id],r)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
   </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
@@ -864,6 +866,7 @@ function openBuilder(type,cycle){
      <label class="field">Jam selesai<input type="time" id="bEnd" class="input" value="${edit?(cycle.end_time||'').slice(0,5):''}" data-change="b-field"/></label>
     </div>
     <label class="field">Catatan<input id="bNotes" class="input" maxlength="500" value="${escapeHTML(edit?(cycle.notes||''):'')}"/></label>
+    <div id="bApproverSlot"></div>
     <div id="bScope"></div>
    </div>
    <div class="pcol" id="pCol"><div class="step"><span>2</span><h4>Preview Schedule</h4></div><div id="bPreview"></div></div>
@@ -978,6 +981,7 @@ function updateCatSummary(){
  el.textContent=`${n(cats)} category dipilih · ${n(sel)} warna · ${n(b.scope.skus.size)} Item manual`;
 }
 async function renderScope(){
+ if(state.builder)fillApprover(state.builder).catch(()=>{});
  const b=state.builder;if(!b)return;const box=$('#bScope');if(!box)return;
  const modes=[['ALL',b.type==='GRAND'?'Otomatis: Semua Item':'Otomatis: Sisa SO'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
  if(!modes.some(m=>m[0]===b.scopeMode))b.scopeMode=modes[0][0];
@@ -1141,12 +1145,14 @@ ACT['b-save']=async()=>{
    if(statusEl)statusEl.textContent='Menyimpan jadwal ke database...';
    const out=await rpc('schedule_create',{p_store:store,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    if(!out?.cycle_id||!(Number(out.scope_count)>0))throw Error('Server belum mengonfirmasi nomor/jumlah item jadwal. Periksa daftar sebelum mengulangi Create agar tidak duplikat.');
+   await saveApprover(b,out.cycle_id);
    state.sch.folders=state.sch.folders||{};
    state.sch.folders[store]=true;
    state.sch.store=store; // tampilkan toko tempat jadwal baru benar-benar tersimpan
    state.sch.justCreated={id:out.cycle_id,store,date};
   }else{
    await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
+   await saveApprover(b,b.cycleId);
    state.sch.folders=state.sch.folders||{};state.sch.folders[store]=true;state.sch.store=store;
   }
   closeBuilder();
@@ -1199,7 +1205,10 @@ function schedArg(t){return {...t,cycle_id:t.id,inventory_count:current()?.inven
 function cycleSwitchHTML(){
  const list=state.count.cycles||[];
  if(list.length<2)return '';
- return `<div class="cyc-switch">${list.map(r=>`<button class="cyc-pill ${r.id===state.count.cycle?'on':''}" data-act="cyc-pick" data-id="${escapeHTML(r.id)}"><b class="mono">${escapeHTML(r.no||'SO')}</b><span>${CYC_LAB[r.status]||escapeHTML(r.status)}</span></button>`).join('')}</div>`;
+ const pill=r=>`<button class="cyc-pill ${r.id===state.count.cycle?'on':''}" data-act="cyc-pick" data-id="${escapeHTML(r.id)}"><b class="mono">${escapeHTML(r.no||'SO')}</b><span>${CYC_LAB[r.status]||escapeHTML(r.status)}</span></button>`;
+ // v53: Grand dan Partial dikelompokkan terpisah
+ const grp=(t,l)=>{const g=list.filter(r=>soTypeOf(r)===t);return g.length?`<div class="cyc-group ${t==='GRAND'?'grand':'partial'}"><span class="cyc-glabel">${l}</span>${g.map(pill).join('')}</div>`:''};
+ return `<div class="cyc-switch grouped">${grp('GRAND','Grand SO')}${grp('PARTIAL','Partial SO')}</div>`;
 }
 ACT['cyc-pick']=async el=>{state.count.cycle=el.dataset.id;state.count.offset=0;state.count.search='';state.count.filter='ALL';state.count.team='';state.count.open=true;await render()};
 function mountUpPanel(keep,s){
@@ -1231,6 +1240,7 @@ async function showCountList(){
  c.rows=all.filter(r=>['SCHEDULED','COUNTING','RECOUNT'].includes(r.status));
  c.sel=new Set([...c.sel].filter(id=>c.rows.some(r=>r.id===id)));
  $('#content').innerHTML=`<div class="card">
+  ${typeTabsHTML('count',c.rows)}
   <div class="toolbar"><input id="cListSearch" class="input grow" placeholder="Cari SO Number / Store" value="${escapeHTML(c.listQ)}"/>${rstHTML('count')}</div>
   <div class="bulkbar"><button class="btn outline" data-act="c-all">Pilih Semua</button><button class="btn outline" data-act="c-none">Kosongkan</button>${canManage()?'<button class="btn danger" data-act="c-bulk-del">Hapus Dipilih</button>':''}<span class="muted small" id="cSelCount"></span></div>
   <div id="cBody"></div>
@@ -1246,13 +1256,13 @@ function countActions(r){
 function cntListRowHTML(r){const c=state.count;return `<tr><td><input type="checkbox" data-change="c-chk" value="${r.id}" ${c.sel.has(r.id)?'checked':''} ${canManage()?'':'disabled'}/></td><td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${countActions(r)}</td></tr>`}
 function drawCountRows(){
  const c=state.count;const q=(c.listQ||'').trim().toLowerCase();
- const rows=c.rows.filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
+ const rows=byTypeTab('count',c.rows).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
  const body=$('#cBody');if(!body)return;
- body.innerHTML=monthFolders('count',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO Number</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th>Status</th><th class="num">Item</th><th>Action</th></tr></thead><tbody>${g.map(cntListRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||'<div class="empty">Tidak ada SO yang perlu dihitung.</div>';
+ body.innerHTML=monthFolders('count',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO Number</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th>Status</th><th class="num">Item</th><th>Action</th></tr></thead><tbody>${g.map(cntListRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Tidak ada ${typeTabs().count==='GRAND'?'Grand':'Partial'} SO yang perlu dihitung.</div>`;
  const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`;
 }
 CHG['c-chk']=el=>{const c=state.count;el.checked?c.sel.add(el.value):c.sel.delete(el.value);const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`};
-ACT['c-all']=async()=>{state.count.sel=new Set(state.count.rows.map(r=>r.id));drawCountRows()};
+ACT['c-all']=async()=>{state.count.sel=new Set(byTypeTab('count',state.count.rows).map(r=>r.id));drawCountRows()};
 ACT['c-none']=async()=>{state.count.sel=new Set();drawCountRows()};
 ACT['c-bulk-del']=async()=>{
  const ids=[...state.count.sel];if(!ids.length)throw Error('Pilih SO terlebih dahulu.');
@@ -1703,6 +1713,7 @@ async function showValidation(){
  $('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
  <div class="card">
   <div class="card-head"><div><h3>Validasi SPV</h3><p class="muted small">Review hasil counting Store, validasi selisih, lalu approve SO.</p></div><div class="row"><span class="chip blue"><i></i>${n(v.rows.length)} SO</span></div></div>
+  ${typeTabsHTML('val',v.rows)}
   <div class="toolbar"><input id="vListSearch" class="input grow" placeholder="Cari SO / Store" value="${escapeHTML(v.listQ)}"/>
    <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select></div>
   <div class="bulkbar"><button class="btn outline" data-act="val-sel-all">Pilih semua</button><button class="btn outline" data-act="val-sel-none">Kosongkan</button>
@@ -1712,13 +1723,13 @@ async function showValidation(){
  drawValRows();
 }
 function valAcc(r){const t=(r.tally||0)+(r.variance||0);return t?(r.tally||0)/t:null}
-function valFiltered(){const v=state.validation;const q=(v.listQ||'').trim().toLowerCase();return v.rows.filter(r=>{if(q&&!(r.no+' '+r.store_name).toLowerCase().includes(q))return false;if(v.status!=='ALL'&&r.status!==v.status)return false;return true})}
+function valFiltered(){const v=state.validation;const q=(v.listQ||'').trim().toLowerCase();return byTypeTab('val',v.rows).filter(r=>{if(q&&!(r.no+' '+r.store_name).toLowerCase().includes(q))return false;if(v.status!=='ALL'&&r.status!==v.status)return false;return true})}
 function drawValRows(){
  const v=state.validation;v.sel=v.sel||new Set();
  const rows=valFiltered();
  const body=$('#vBody');if(!body)return;
  const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${P(valAcc(r))}</b><br><small class="muted">${n(r.variance||0)} variance</small></td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
- body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">Akurasi Item</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||'<div class="empty">Belum ada SO yang menunggu validasi.</div>';
+ body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">Akurasi Item</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
 }
 CHG['v-status']=el=>{state.validation.status=el.value;drawValRows()};
 ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
@@ -2116,8 +2127,9 @@ async function loadUploadHistory(){
 /* ---------- Manajemen Akses (Admin) ---------- */
 async function showAdmin(){
  if(!isAdmin())throw Error('Akses Admin saja.');
- const [registered,pending,mapping,storeList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
-  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex})]);
+ const [registered,pending,mapping,storeList,apprList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
+  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null)]);
+ const apprMap=new Map((apprList||[]).map(x=>[x.id,!!x.grand_approver]));
  const users=registered||[],unknown=pending||[],map=mapping||[];
  const spvs=users.filter(x=>x.role==='spv');
  $('#content').innerHTML=`<div class="card"><div class="card-head"><h3>0. Password Saya</h3><span class="muted small">${escapeHTML(state.me.email)}</span></div><p class="small muted">Ganti password akun Admin yang sedang login. Password baru berlaku untuk login berikutnya.</p><div><button class="btn primary" data-act="pass-open">Ganti password saya</button></div></div>
@@ -2127,12 +2139,12 @@ async function showAdmin(){
    <div class="toolbar"><select class="input select grow" id="newUser"><option value="">Pilih akun belum aktif</option>${unknown.map(x=>`<option value="${escapeHTML(x.id)}">${escapeHTML(x.email)}</option>`).join('')}</select><select class="input select" id="newRole"><option value="store">STORE</option><option value="spv">SPV</option><option value="admin">ADMIN</option></select><select class="input select" id="newStore"><option value="">Pilih toko (khusus Store)</option>${state.stores.map(s=>`<option value="${escapeHTML(s.code)}">${escapeHTML(s.name)}</option>`).join('')}</select><input class="input grow" id="newName" maxlength="80" placeholder="Nama lengkap (opsional)"/>${btn('Aktifkan User','activate-user','primary')}</div>
   </div>
   <div class="card"><div class="card-head"><h3>2. Akun Aktif</h3><span class="muted small">${n(users.length)} akun</span></div>
-   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th><th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${escapeHTML(x.store_code||'—')}</td><td>${escapeHTML((x.spv_stores||[]).map(labelStore).join(', ')||'—')}</td><td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
+   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${escapeHTML(x.store_code||'—')}</td><td>${escapeHTML((x.spv_stores||[]).map(labelStore).join(', ')||'—')}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
     <td>${isMe?'<span class="muted small">Akun Anda</span>':`<div style="display:flex;gap:6px;flex-wrap:wrap;min-width:250px">
       <button class="btn outline sm" data-act="admin-pass" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-name="${escapeHTML(x.name||'')}">Ubah password</button>
       <button class="btn outline sm" data-act="admin-active" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-on="${off?0:1}">${off?'Aktifkan':'Nonaktifkan'}</button>
       <button class="btn danger sm" data-act="admin-delete" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" ${off?'':'disabled title="Nonaktifkan dulu sebelum dihapus"'}>Hapus</button>
-     </div>`}</td></tr>`}).join('')||'<tr><td colspan="7" class="empty">Belum ada akun.</td></tr>'}</tbody></table></div></div>
+     </div>`}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada akun.</td></tr>'}</tbody></table></div></div>
   ${storeAdminHTML(storeList)}
   <div class="card"><div class="card-head"><h3>4. SPV Mapping per Toko</h3><span class="muted small">${n(map.filter(x=>x.spv_user).length)} / ${n(map.length)} toko sudah punya SPV</span></div>
    <p class="small muted">Pilih area dan SPV untuk tiap toko. Perubahan tersimpan otomatis. SPV hanya melihat toko yang dipetakan kepadanya.</p>
@@ -2159,6 +2171,55 @@ ACT['save-user-name']=async el=>{
 };
 CHG['map-spv']=async el=>{await rpc('set_store_spv',{p_store:el.dataset.store,p_user:el.value||null});toast('SPV Mapping disimpan');await render()};
 CHG['map-area']=async el=>{await rpc('set_store_area',{p_store:el.dataset.store,p_area:el.value||null});toast('Area toko disimpan');await render()};
+
+/* ---------- v53: Grand dan Partial dipisah (Counting, Validasi, BA) ---------- */
+const typeTabs=()=>state.typeTab||(state.typeTab={count:'GRAND',val:'GRAND',ba:'GRAND'});
+const soTypeOf=r=>r?.so_type==='PARTIAL'?'PARTIAL':'GRAND';
+function typeTabsHTML(key,rows){
+ const cur=typeTabs()[key],g=rows.filter(r=>soTypeOf(r)==='GRAND').length,p=rows.length-g;
+ return `<div class="type-tabs" role="tablist">${[['GRAND','Grand SO',g],['PARTIAL','Partial SO',p]].map(([v,l,c])=>`<button class="type-tab ${cur===v?'on':''} ${v==='GRAND'?'grand':'partial'}" data-act="type-tab" data-key="${key}" data-v="${v}" role="tab" aria-selected="${cur===v}">${l} <b>${n(c)}</b></button>`).join('')}</div>`;
+}
+const byTypeTab=(key,rows)=>rows.filter(r=>soTypeOf(r)===typeTabs()[key]);
+ACT['type-tab']=async el=>{
+ typeTabs()[el.dataset.key]=el.dataset.v;
+ if(el.dataset.key==='count'){state.count.sel=new Set();await render()}
+ else if(el.dataset.key==='val'){state.validation.sel=new Set();await render()}
+ else if(el.dataset.key==='ba'){const b=baState();b.sel=new Set();await render()}
+};
+
+/* ---------- v53: Approver Manager per Grand SO ---------- */
+let g53Available=true;
+async function g53Rpc(name,args){
+ if(!g53Available)return null;
+ try{return await rpc(name,args)}
+ catch(ex){if(rpcMissing(ex,name)){g53Available=false;return null}throw ex}
+}
+async function fillApprover(b){
+ const slot=$('#bApproverSlot');if(!slot)return;
+ if(b.type!=='GRAND'){slot.innerHTML='';return}
+ if(b.approverList===undefined){
+  b.approverList=await g53Rpc('grand_approvers',{}).catch(()=>[]);
+  if(b.mode==='edit'&&b.approverList){const m=await g53Rpc('cycle_meta',{p_cycles:[b.cycleId]}).catch(()=>null);b.approver=m?.[b.cycleId]?.approver||''}
+  else b.approver=b.approver||'';
+  b.approverOrig=b.mode==='edit'?b.approver:'';
+ }
+ if(state.builder!==b||!$('#bApproverSlot'))return;
+ if(!b.approverList){slot.innerHTML='';return}
+ const list=b.approverList.filter(x=>x.grand_approver);
+ slot.innerHTML=`<label class="field">Approver Manager (Grand SO)<select id="bApprover" class="input" data-change="b-approver"><option value="">— Admin (umum) —</option>${list.map(x=>`<option value="${escapeHTML(x.id)}" ${x.id===b.approver?'selected':''}>${escapeHTML(x.name)} · ${escapeHTML((x.role||'').toUpperCase())}</option>`).join('')}</select>
+  <small class="muted">${list.length?'Hanya approver yang dipilih yang bisa menyetujui BA Grand SO ini sebagai Manager.':'Belum ada approver yang dipetakan. Admin memetakannya di Manajemen Akses → Akun Aktif → kolom Approver Grand.'}</small></label>`;
+}
+CHG['b-approver']=el=>{const b=state.builder;if(b)b.approver=el.value};
+async function saveApprover(b,id){
+ if(b.type!=='GRAND'||!id||!b.approverList)return;
+ if((b.approver||'')===(b.approverOrig||''))return;
+ try{await g53Rpc('grand_approver_set',{p_cycle:id,p_user:b.approver||null})}
+ catch(e){toast('Approver Manager gagal disimpan: '+e.message,true)}
+}
+CHG['g53-flag']=async el=>{
+ await rpc('grand_approver_flag',{p_user:el.dataset.id,p_on:el.checked});
+ toast(el.checked?'Akun dipetakan sebagai Approver Grand SO.':'Akun dilepas dari Approver Grand SO.');
+};
 
 /* ---------- v52: Kelola toko (Admin) ---------- */
 function storeAdminHTML(list){
@@ -2654,12 +2715,22 @@ function paintRowBusy(){
 const BA_MATCH={ALL:()=>true,REVALIDATION:x=>!!x.revalidating_at,WAIT_SPV:x=>!x.spv_at&&!x.revalidating_at,WAIT_MGR:x=>!!x.spv_at&&!x.mgr_at&&!x.revalidating_at,WAIT_ADJ:x=>!!x.mgr_at&&!x.adj_at,ADJUSTED:x=>!!x.adj_at,NOT_EXPORTED:x=>!x.exported_at};
 const BA_LABEL=[['ALL','Semua'],['REVALIDATION','Revalidasi'],['WAIT_SPV','Menunggu SPV'],['WAIT_MGR','Menunggu Manager'],['WAIT_ADJ','Belum di-adjust'],['ADJUSTED','Sudah di-adjust'],['NOT_EXPORTED','Belum diekspor']];
 const baState=()=>state.ba||(state.ba={status:'ALL',store:'ALL',open:null,all:[]});
-const baFiltered=b=>(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store));
+const baFiltered=b=>(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store)&&(!b.hasMeta||soTypeOf(x)===typeTabs().ba));
+// v53: siapa yang boleh menyetujui sebagai Manager. Grand dengan approver = hanya approver itu; selain itu Admin.
+const baCanMgr=x=>x.approver?x.approver===state.me.id:state.me.role==='admin';
 const fmtDT=t=>t?new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Makassar'})+' WITA':'—';
 async function showBA(){
  const b=baState();
  if(b.open)return loadBADetail();
- const all=await rpc('ba_list',{p_store:null,p_status:'ALL',p_limit:500});
+ const [all,meta]=await Promise.all([rpc('ba_list',{p_store:null,p_status:'ALL',p_limit:500}),g53Rpc('ba_meta',{}).catch(()=>null)]);
+ if(meta){
+  const m=new Map(meta.map(x=>[x.id,x]));
+  for(const x of all){const e=m.get(x.id);if(e){x.so_type=e.so_type;x.approver=e.approver;x.approver_name=e.approver_name}}
+  // BA Grand yang ditugaskan ke saya tetapi bukan toko saya
+  for(const e of meta)if(e.row&&!all.some(x=>x.id===e.id))all.push({...e.row,so_type:e.so_type,approver:e.approver,approver_name:e.approver_name,g53hidden:true});
+  all.sort((a,c)=>String(c.created_at).localeCompare(String(a.created_at)));
+ }
+ b.hasMeta=!!meta;
  b.all=all;b.sel=b.sel||new Set();
  for(const id of [...b.sel])if(!all.some(x=>x.id===id))b.sel.delete(id);
  const rows=baFiltered(b);
@@ -2668,16 +2739,18 @@ async function showBA(){
  // Aksi hanya berlaku untuk BA yang dicentang. Tanpa pilihan, semua tombol aksi nonaktif.
  const scope=picked;
  const role=state.me.role;
- const canSpv=role==='spv'||role==='admin',canMgr=role==='admin';
- const cSpv=scope.filter(x=>!x.spv_at&&!x.revalidating_at&&x.so_status==='APPROVED').length;
- const cMgr=scope.filter(x=>x.spv_at&&!x.mgr_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&x.spv_by!==state.me.id).length;
+ const canSpv=role==='spv'||role==='admin',canMgr=role==='admin'||all.some(x=>x.approver===state.me.id);
+ const cSpv=scope.filter(x=>!x.spv_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&!x.g53hidden).length;
+ const cMgr=scope.filter(x=>x.spv_at&&!x.mgr_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&x.spv_by!==state.me.id&&baCanMgr(x)).length;
  const cnt={html:scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED').length,csv:scope.filter(x=>x.mgr_at).length,mark:scope.filter(x=>x.mgr_at&&!x.adj_at).length,clean:picked.filter(x=>x.exported_at).length,unmark:picked.filter(x=>x.adj_at).length};
  const stores=[...new Map(all.map(x=>[x.store_code,x.store_name])).entries()];
+ const tabRows=(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store));
  const allOn=rows.length>0&&rows.every(x=>b.sel.has(x.id));
  const act=(lbl,k,c,kind)=>`<button class="btn ${kind}" data-act="ba-run" data-do="${k}" ${c?'':'disabled'}>${lbl} (${n(c)})</button>`;
  $('#content').innerHTML=`<div class="card">
   <div class="card-head"><div><h3>Berita Acara SO</h3><p class="muted small">SPV menandatangani dahulu, lalu Manager menyetujui. Unduh untuk Drive, export CSV untuk Moka, lalu bersihkan dari database.</p></div><span class="chip blue"><i></i>${n(all.length)} BA aktif</span></div>
-  <div class="ba-tabs">${BA_LABEL.map(([k,l])=>`<button class="tab ${b.status===k?'on':''}" data-act="ba-filter" data-k="${k}">${l} <b>${n(all.filter(x=>BA_MATCH[k](x)&&(b.store==='ALL'||x.store_code===b.store)).length)}</b></button>`).join('')}</div>
+  ${b.hasMeta?typeTabsHTML('ba',tabRows):''}
+  <div class="ba-tabs">${BA_LABEL.map(([k,l])=>`<button class="tab ${b.status===k?'on':''}" data-act="ba-filter" data-k="${k}">${l} <b>${n(all.filter(x=>BA_MATCH[k](x)&&(b.store==='ALL'||x.store_code===b.store)&&(!b.hasMeta||soTypeOf(x)===typeTabs().ba)).length)}</b></button>`).join('')}</div>
   <div class="ba-bulk no-print"><select class="input" data-change="ba-store"><option value="ALL">Semua toko</option>${stores.map(([c,nm])=>`<option value="${escapeHTML(c)}" ${b.store===c?'selected':''}>${escapeHTML(nm||c)}</option>`).join('')}</select>${rstHTML('ba')}</div>
   <div class="ba-bar no-print">
    <div class="ba-scope"><div><b>Berlaku untuk:</b> ${useSel?`${n(picked.length)} BA yang dipilih`:'belum ada BA dipilih'}${useSel?`<button class="btn ghost sm" data-act="ba-clear-sel">Kosongkan pilihan</button>`:''}</div><small class="muted">Centang BA terlebih dahulu. Aksi hanya berlaku untuk BA yang dicentang.</small></div>
@@ -2702,10 +2775,10 @@ function baTableHTML(g,b,allOn){return `<div class="tablewrap"><table><thead><tr
    <td>${escapeHTML(x.store_name)}</td>
    <td class="small">${fmtDT(x.created_at)}</td>
    <td>${x.revalidating_at?chip('RECOUNT','Revalidasi'):x.spv_at?`<span class="chip green"><i></i>${escapeHTML(x.spv_name)}</span>`:'<span class="chip gray"><i></i>Menunggu</span>'}</td>
-   <td>${x.mgr_at?`<span class="chip green"><i></i>${escapeHTML(x.mgr_name)}</span>`:'<span class="chip gray"><i></i>Menunggu</span>'}</td>
-   <td><label class="ba-adj"><input type="checkbox" data-change="ba-adj" data-id="${escapeHTML(x.id)}" ${x.adj_at?'checked':''} ${x.mgr_at?'':'disabled'}/> ${x.adj_at?`Sudah · ${escapeHTML(x.adj_name||'')}`:(x.mgr_at?'Tandai sudah':'Setelah Manager')}</label></td>
+   <td>${x.mgr_at?`<span class="chip green"><i></i>${escapeHTML(x.mgr_name)}</span>`:'<span class="chip gray"><i></i>Menunggu</span>'}${!x.mgr_at&&x.approver_name?`<br><small class="muted" title="Approver Manager Grand SO">${x.approver===state.me.id?'<b>Approver: Anda</b>':'Approver: '+escapeHTML(x.approver_name)}</small>`:''}</td>
+   <td><label class="ba-adj"><input type="checkbox" data-change="ba-adj" data-id="${escapeHTML(x.id)}" ${x.adj_at?'checked':''} ${x.mgr_at&&!x.g53hidden?'':'disabled'}/> ${x.adj_at?`Sudah · ${escapeHTML(x.adj_name||'')}`:(x.mgr_at?'Tandai sudah':'Setelah Manager')}</label></td>
    <td>${x.revalidating_at?chip('RECOUNT','Ditahan'):x.exported_at?chip('TALLY','Sudah'):chip('SUBMITTED','Belum')}</td>
-   <td><div class="row">${btn('Detail','ba-open','ghost sm',{id:x.id})}${!x.revalidating_at&&x.so_status==='APPROVED'&&!x.mgr_at&&!x.adj_at&&!x.exported_at&&!x.cycle_exported_at&&!x.cycle_archived_at?btn('Revalidasi','ba-revalidate','outline sm',{id:x.id}):''}</div></td></tr>`).join('')}
+   <td><div class="row">${btn('Detail','ba-open','ghost sm',{id:x.id})}${!x.g53hidden&&!x.revalidating_at&&x.so_status==='APPROVED'&&!x.mgr_at&&!x.adj_at&&!x.exported_at&&!x.cycle_exported_at&&!x.cycle_archived_at?btn('Revalidasi','ba-revalidate','outline sm',{id:x.id}):''}</div></td></tr>`).join('')}
   </tbody></table></div>`;
 }
 // v52: BA Grand SO memuat seluruh item yang dihitung (sesuai + selisih). Partial tetap hanya item selisih.
@@ -2740,29 +2813,33 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false){
 }
 async function loadBADetail(){
  const b=baState();
+ const row=(b.all||[]).find(x=>x.id===b.open);
+ // v53: BA Grand dibuka lewat ba_get_grand (seluruh item + approver; bisa dibuka approver yang ditugaskan)
+ const gd=b.hasMeta&&row?.so_type==='GRAND'?await g53Rpc('ba_get_grand',{p_ba:b.open}):null;
  const [d,review]=await Promise.all([
-  rpc('ba_get',{p_ba:b.open}),
-  rpc('ba_revalidation_history',{p_ba:b.open})
+  gd?Promise.resolve(gd):rpc('ba_get',{p_ba:b.open}),
+  rpc('ba_revalidation_history',{p_ba:b.open}).catch(ex=>{if(row?.g53hidden||rpcMissing(ex,'ba_revalidation_history'))return {revalidating:false,history:[]};throw ex})
  ]);
- const all=(await baAllLines([b.open])).get(b.open);
+ const all=gd?gd.lines:(await baAllLines([b.open])).get(b.open);
  const grand=!!all;
+ const hiddenRow=!!row?.g53hidden;
  const h=d.header,s=d.summary||{},lines=grand?all:(d.lines||[]),total=grand?all.length:(s.variance_count||0),role=state.me.role;
  const pending=!!review.revalidating;
  const active=h.so_status==='APPROVED'&&!pending;
- const canSpv=active&&!h.spv_at&&(role==='spv'||role==='admin');
+ const canSpv=active&&!h.spv_at&&(role==='spv'||role==='admin')&&!hiddenRow;
  const canEditReason=canSpv&&!h.exported_at;
- const canMgr=active&&!h.mgr_at&&!!h.spv_at&&role==='admin';
- const canRevalidate=active&&!review.cycle_exported&&!review.cycle_archived&&!h.mgr_at&&!h.adj_at&&!h.exported_at&&(role==='spv'||role==='admin');
+ const canMgr=active&&!h.mgr_at&&!!h.spv_at&&(h.approver?h.approver===state.me.id:role==='admin');
+ const canRevalidate=!hiddenRow&&active&&!review.cycle_exported&&!review.cycle_archived&&!h.mgr_at&&!h.adj_at&&!h.exported_at&&(role==='spv'||role==='admin');
  const history=review.history||[];
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
  $('#content').innerHTML=`<div class="crumb no-print"><button class="btn ghost" data-act="ba-back">← Daftar BA</button></div>
  <div class="card ba-actions no-print">
   <div class="row"><b class="mono">${escapeHTML(h.ba_no)}</b>${pending?chip('RECOUNT','Sedang Revalidasi'):h.adj_at?chip('TALLY','Sudah di-adjust'):chip('SUBMITTED',h.mgr_at?'Siap di-adjust':(h.spv_at?'Menunggu Manager':'Menunggu SPV'))}</div>
-  <div class="row">${pending?btn('Buka Validasi SPV','ba-to-validation','primary',{id:h.id}):''}${canRevalidate?btn('Revalidasi SO','ba-revalidate','danger',{id:h.id}):''}${canSpv?btn('Tanda tangan SPV','ba-sign','primary',{id:h.id,level:'SPV'}):''}${canMgr?btn('Setujui Manager','ba-sign','dark',{id:h.id,level:'MGR'}):''}${h.mgr_at?btn('Export CSV Adjust','ba-adj-csv','dark'):''}${active?btn('Unduh HTML','ba-download','ghost')+btn('Cetak / PDF','ba-print','ghost'):''}</div>
+  <div class="row">${pending?btn('Buka Validasi SPV','ba-to-validation','primary',{id:h.id}):''}${canRevalidate?btn('Revalidasi SO','ba-revalidate','danger',{id:h.id}):''}${canSpv?btn('Tanda tangan SPV','ba-sign','primary',{id:h.id,level:'SPV'}):''}${canMgr?btn('Setujui Manager','ba-sign','dark',{id:h.id,level:'MGR'}):''}${h.mgr_at&&!hiddenRow?btn('Export CSV Adjust','ba-adj-csv','dark'):''}${active&&!hiddenRow?btn('Unduh HTML','ba-download','ghost')+btn('Cetak / PDF','ba-print','ghost'):''}</div>
  </div>
  ${pending?`<div class="note warning no-print"><b>BA sedang Revalidasi.</b> Hasil BA lama ditahan. Lakukan koreksi di Validasi SPV, lalu Approve SO ulang. Setelah itu ringkasan BA akan diperbarui dan SPV harus menandatangani ulang. Alasan: ${escapeHTML(review.reason||'—')}</div>`:''}
  ${history.length?`<div class="note info no-print"><b>Riwayat Revalidasi (${n(history.length)}):</b> ${history.slice(0,3).map(x=>`#${n(x.revision)} · ${fmtDT(x.at)} · ${escapeHTML(x.user||'')} — ${escapeHTML(x.reason)}`).join(' | ')}</div>`:''}
- ${grand?'<div class="note info no-print"><b>BA Grand SO:</b> memuat seluruh item yang dihitung, baik selisih maupun sesuai sistem, sebagai acuan stok keseluruhan. CSV Adjust Moka tetap hanya berisi item selisih.</div>':''}
+ ${grand?`<div class="note info no-print"><b>BA Grand SO:</b> memuat seluruh item yang dihitung, baik selisih maupun sesuai sistem, sebagai acuan stok keseluruhan. CSV Adjust Moka tetap hanya berisi item selisih.${h.approver_name?` <b>Approver Manager: ${escapeHTML(h.approver_name)}</b>${h.approver===state.me.id?' (Anda)':''}.`:''}</div>`:''}
  ${canEditReason?`<div class="note info no-print">Kolom Alasan dapat dikoreksi per item sebelum tanda tangan SPV${grand?' (pada Grand SO semua item bisa diberi alasan/keterangan)':''}. Perubahan tersimpan otomatis setelah kolom ditinggalkan.</div>`:''}
  ${pending?'':baArticle(h,s,lines,total,false,canEditReason,grand)}`;
 }
@@ -2882,17 +2959,18 @@ ACT['ba-run']=async el=>{
  await baFlushReasons();
  const b=baState();const k=el.dataset.do;
  const picked=(b.all||[]).filter(x=>b.sel.has(x.id));
- const scope=picked;
+ // BA yang hanya terlihat karena ditugaskan sebagai approver: hanya bisa disetujui Manager.
+ const scope=k==='sign-mgr'?picked:picked.filter(x=>!x.g53hidden);
  if(!picked.length)return toast('Pilih BA terlebih dahulu dengan mencentangnya.',true);
  if(k==='html'){
   if(!cntSafeBA(scope).length)throw Error('Tidak ada BA yang siap diekspor. Selesaikan revalidasi terlebih dahulu.');
   await baDownload(scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED').map(x=>x.id));
  }else if(k==='sign-spv'||k==='sign-mgr'){
   const lv=k==='sign-spv'?'SPV':'MGR';
-  const ids=scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED'&&(lv==='SPV'?!x.spv_at:(x.spv_at&&!x.mgr_at&&x.spv_by!==state.me.id))).map(x=>x.id);
-  if(!ids.length)return toast('Tidak ada BA yang bisa ditandatangani pada cakupan ini.',true);
+  const ids=scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED'&&(lv==='SPV'?!x.spv_at:(x.spv_at&&!x.mgr_at&&x.spv_by!==state.me.id&&baCanMgr(x)))).map(x=>x.id);
+  if(!ids.length)return toast(lv==='MGR'?'Tidak ada BA yang bisa Anda setujui. BA Grand SO hanya bisa disetujui approver yang dipilih.':'Tidak ada BA yang bisa ditandatangani pada cakupan ini.',true);
   if(!confirm(`${lv==='SPV'?'Tanda tangani':'Setujui'} ${n(ids.length)} BA sebagai ${lv==='SPV'?'SPV':'Manager'}? Nama dan waktu Anda akan tercatat.`))return;
-  const r=await rpc('ba_sign_bulk',{p_bas:ids,p_level:lv});
+  const r=lv==='MGR'&&b.hasMeta?await rpc('ba_mgr_sign',{p_bas:ids}):await rpc('ba_sign_bulk',{p_bas:ids,p_level:lv});
   toast(`${n(r.done)} BA ${lv==='SPV'?'ditandatangani SPV':'disetujui Manager'}${r.skipped?` (${n(r.skipped)} dilewati)`:''}.`);
  }else if(k==='csv'){
   await baAdjCsv(scope.filter(x=>x.mgr_at).map(x=>x.id));
@@ -2916,7 +2994,7 @@ CHG['ba-pick-all']=async el=>{const b=baState();b.sel=b.sel||new Set();baFiltere
 CHG['ba-store']=async el=>{const b=baState();b.store=el.value;await render()};
 
 ACT['ba-create']=async el=>{const r=await rpc('ba_create',{p_cycle:el.dataset.id});toast(r.existed?`BA sudah ada: ${r.ba_no}`:`BA dibuat: ${r.ba_no}`);const b=baState();b.open=r.id;state.validation.open=false;state.page='ba';await render()};
-ACT['ba-sign']=async el=>{await baFlushReasons();const lv=el.dataset.level;if(!confirm(lv==='SPV'?'Tanda tangani BA ini sebagai SPV? Nama dan waktu Anda akan tercatat.':'Setujui BA ini sebagai Manager? Nama dan waktu Anda akan tercatat.'))return;await rpc('ba_sign',{p_ba:el.dataset.id,p_level:lv});toast('BA berhasil ditandatangani.');await render()};
+ACT['ba-sign']=async el=>{await baFlushReasons();const lv=el.dataset.level;if(!confirm(lv==='SPV'?'Tanda tangani BA ini sebagai SPV? Nama dan waktu Anda akan tercatat.':'Setujui BA ini sebagai Manager? Nama dan waktu Anda akan tercatat.'))return;if(lv==='MGR'&&baState().hasMeta){const r=await rpc('ba_mgr_sign',{p_bas:[el.dataset.id]});if(!r.done)throw Error('BA tidak bisa disetujui: '+((r.reasons||[])[0]||'sudah disetujui atau belum ditandatangani SPV.'))}else await rpc('ba_sign',{p_ba:el.dataset.id,p_level:lv});toast('BA berhasil ditandatangani.');await render()};
 CHG['ba-adj']=async el=>{await rpc('ba_adjust',{p_ba:el.dataset.id,p_done:el.checked});toast(el.checked?'BA ditandai sudah di-adjust.':'Tanda adjust dibatalkan.');await render()};
 
 // ===== Ganti password (akun sendiri) dan kirim link reset (Admin) =====

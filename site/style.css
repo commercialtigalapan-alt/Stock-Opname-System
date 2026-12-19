@@ -1575,3 +1575,13 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 .ba-lines tr.ba-tally td{color:#475569}
 .ba-lines tr.ba-tally td:nth-child(4){color:#16a34a}
 .store-add input,.store-add select{min-width:0}
+/* v53: Grand dan Partial dipisah */
+.type-tabs{display:flex;gap:8px;margin:4px 0 12px;flex-wrap:wrap}
+.type-tab{border:1.5px solid #e2e8f0;background:#fff;border-radius:999px;padding:8px 16px;font-weight:700;color:#475569;cursor:pointer}
+.type-tab b{margin-left:6px;background:#f1f5f9;border-radius:999px;padding:1px 8px;font-size:12px}
+.type-tab.grand.on{border-color:#7c3aed;color:#6d28d9;background:#f5f3ff}
+.type-tab.partial.on{border-color:#f97316;color:#c2410c;background:#fff7ed}
+.cyc-switch.grouped{display:flex;flex-direction:column;gap:6px}
+.cyc-group{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cyc-glabel{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;min-width:84px}
+.cyc-group.grand .cyc-glabel{color:#6d28d9}.cyc-group.partial .cyc-glabel{color:#c2410c}
