@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261219-v053';
+export const APP_VERSION='20261221-v054';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete']);
+const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -2057,7 +2057,7 @@ async function showUpload(){
   <label class="dropzone"><b>⬆ Pilih File CSV Inventory Summary</b><small>Name - Variant, Category, Ending. Pencocokan inventory menggunakan Nama Item. Kolom SKU di file tidak diperlukan. Cost dan Harga Retail opsional.</small><input type="file" id="fileInput" accept=".csv,text/csv" data-change="file-pick"/></label>
   <div id="fileInfo" class="small muted">Belum ada file dipilih.</div>
   <div id="retailPreview"></div>
-  <div class="row">${btn('Upload & Ganti Inventory','do-upload','primary')}</div>
+  <div class="row">${btn('Upload & Ganti Inventory','do-upload','primary')}${isAdmin()&&g54Available&&Number(s?.inventory_count)>0?btn('🗑 Kosongkan Inventory Toko Ini','g54-inv-clear','danger',{code:state.store,name:labelStore(state.store),count:s.inventory_count}):''}</div>
   <p class="footerhint">Inventory aktif sekarang: ${n(s?.inventory_count||0)} item. Maksimal 10.000 item per file. Baris Ending negatif dilewati otomatis.</p>
  </div>
  <div class="card" id="uploadHistory"></div>`;
@@ -2128,29 +2128,32 @@ async function loadUploadHistory(){
 async function showAdmin(){
  if(!isAdmin())throw Error('Akses Admin saja.');
  const [registered,pending,mapping,storeList,apprList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
-  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null)]);
+  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null),g54Rpc('access_issues',{}).catch(()=>null)]);
  const apprMap=new Map((apprList||[]).map(x=>[x.id,!!x.grand_approver]));
- const users=registered||[],unknown=pending||[],map=mapping||[];
- const spvs=users.filter(x=>x.role==='spv');
+ const users=registered||[],unknown=pending||[],map=g54GroupMapping(mapping||[]);
+ const spvs=users.filter(x=>x.role==='spv'&&x.active!==false);
+ state.g54={users,spvs,storeList:storeList||null};
  $('#content').innerHTML=`<div class="card"><div class="card-head"><h3>0. Password Saya</h3><span class="muted small">${escapeHTML(state.me.email)}</span></div><p class="small muted">Ganti password akun Admin yang sedang login. Password baru berlaku untuk login berikutnya.</p><div><button class="btn primary" data-act="pass-open">Ganti password saya</button></div></div>
+  ${g54IssuesHTML()}
   <div class="card">
    <div class="card-head"><h3>1. Aktivasi Akun Baru</h3><span class="muted small">${n(unknown.length)} akun menunggu</span></div>
    <p class="small muted">Admin memilih role dan toko untuk akun yang sudah terdaftar di sistem.</p>
    <div class="toolbar"><select class="input select grow" id="newUser"><option value="">Pilih akun belum aktif</option>${unknown.map(x=>`<option value="${escapeHTML(x.id)}">${escapeHTML(x.email)}</option>`).join('')}</select><select class="input select" id="newRole"><option value="store">STORE</option><option value="spv">SPV</option><option value="admin">ADMIN</option></select><select class="input select" id="newStore"><option value="">Pilih toko (khusus Store)</option>${state.stores.map(s=>`<option value="${escapeHTML(s.code)}">${escapeHTML(s.name)}</option>`).join('')}</select><input class="input grow" id="newName" maxlength="80" placeholder="Nama lengkap (opsional)"/>${btn('Aktifkan User','activate-user','primary')}</div>
   </div>
   <div class="card"><div class="card-head"><h3>2. Akun Aktif</h3><span class="muted small">${n(users.length)} akun</span></div>
-   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${escapeHTML(x.store_code||'—')}</td><td>${escapeHTML((x.spv_stores||[]).map(labelStore).join(', ')||'—')}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
+   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${g54StoreCell(x)}</td><td>${g54SpvCell(x)}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
     <td>${isMe?'<span class="muted small">Akun Anda</span>':`<div style="display:flex;gap:6px;flex-wrap:wrap;min-width:250px">
+      ${g54Available&&!off?`<button class="btn primary sm" data-act="g54-access" data-id="${escapeHTML(x.id)}">Ubah toko/role</button>`:''}
       <button class="btn outline sm" data-act="admin-pass" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-name="${escapeHTML(x.name||'')}">Ubah password</button>
       <button class="btn outline sm" data-act="admin-active" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-on="${off?0:1}">${off?'Aktifkan':'Nonaktifkan'}</button>
       <button class="btn danger sm" data-act="admin-delete" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" ${off?'':'disabled title="Nonaktifkan dulu sebelum dihapus"'}>Hapus</button>
      </div>`}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada akun.</td></tr>'}</tbody></table></div></div>
   ${storeAdminHTML(storeList)}
-  <div class="card"><div class="card-head"><h3>4. SPV Mapping per Toko</h3><span class="muted small">${n(map.filter(x=>x.spv_user).length)} / ${n(map.length)} toko sudah punya SPV</span></div>
-   <p class="small muted">Pilih area dan SPV untuk tiap toko. Perubahan tersimpan otomatis. SPV hanya melihat toko yang dipetakan kepadanya.</p>
+  <div class="card"><div class="card-head"><h3>4. SPV Mapping per Toko</h3><span class="muted small">${n(map.filter(x=>x.spv_users.length).length)} / ${n(map.length)} toko sudah punya SPV</span></div>
+   <p class="small muted">Pilih area dan SPV untuk tiap toko. ${g54Available?'Klik <b>Atur SPV</b> untuk memilih satu atau beberapa SPV; SPV lain di toko itu tidak ikut terhapus.':'Perubahan tersimpan otomatis.'} SPV hanya melihat toko yang dipetakan kepadanya.</p>
    <div class="tablewrap"><table><thead><tr><th>Toko</th><th>Area</th><th>SPV</th></tr></thead><tbody>${map.map(x=>{const areaOpts=[...new Set([...SPV_AREAS,...(x.area?[x.area]:[])])];return `<tr><td><b>${escapeHTML(x.name)}</b><br><small class="mono muted">${escapeHTML(x.code)}</small></td>
     <td><select class="input select" data-change="map-area" data-store="${escapeHTML(x.code)}"><option value="">— Pilih area —</option>${areaOpts.map(a=>`<option value="${escapeHTML(a)}" ${a===x.area?'selected':''}>${escapeHTML(a)}</option>`).join('')}</select></td>
-    <td><select class="input select" data-change="map-spv" data-store="${escapeHTML(x.code)}"><option value="">— Belum ada SPV —</option>${spvs.map(s=>`<option value="${escapeHTML(s.id)}" ${s.id===x.spv_user?'selected':''}>${escapeHTML(s.name||s.email)}</option>`).join('')}</select></td></tr>`}).join('')||'<tr><td colspan="3" class="empty">Belum ada toko.</td></tr>'}</tbody></table></div></div>
+    <td>${g54Available?g54SpvMapCell(x,spvs):`<select class="input select" data-change="map-spv" data-store="${escapeHTML(x.code)}"><option value="">— Belum ada SPV —</option>${spvs.map(s=>`<option value="${escapeHTML(s.id)}" ${s.id===x.spv_user?'selected':''}>${escapeHTML(s.name||s.email)}</option>`).join('')}</select>`}</td></tr>`}).join('')||'<tr><td colspan="3" class="empty">Belum ada toko.</td></tr>'}</tbody></table></div></div>
   ${isAdmin()?`<div class="card"><div class="card-head"><h3>5. Pembersihan Database</h3><span class="muted small">Membersihkan data sampah agar aplikasi tetap ringan</span></div>
    <p class="small muted">Tidak menghapus SO, detail SO, atau inventory aktif. Hanya menghapus rasio nol, audit lama, dan upload yang sudah tidak dipakai.</p>
    <div class="toolbar"><label class="small">Audit lebih tua dari (hari)<input class="input" id="clnAudit" type="number" min="30" value="365" style="width:110px"/></label><label class="small">Upload tak terpakai lebih tua dari (hari)<input class="input" id="clnUpload" type="number" min="1" value="30" style="width:110px"/></label>${btn('Pindai Sampah','cln-scan','outline')}${btn('Bersihkan Sekarang','cln-run','danger')}${btn('Bersihkan Draft Browser','cln-browser','dark')}</div>
@@ -2227,14 +2230,14 @@ function storeAdminHTML(list){
  const areas=[...new Set([...SPV_AREAS,...list.map(x=>x.area).filter(Boolean)])];
  const areaOpts=sel=>`<option value="">— Area —</option>${areas.map(a=>`<option value="${escapeHTML(a)}" ${a===sel?'selected':''}>${escapeHTML(a)}</option>`).join('')}`;
  return `<div class="card" id="storeAdmin"><div class="card-head"><h3>3. Toko</h3><span class="muted small">${n(list.filter(x=>x.active).length)} toko aktif</span></div>
-  <p class="small muted">Tambah toko baru langsung dari aplikasi. Setelah ditambah: atur SPV di bagian 4, aktifkan akun Store untuk toko itu, lalu upload inventory. Toko yang sudah punya data tidak bisa dihapus.</p>
+  <p class="small muted">Tambah toko baru langsung dari aplikasi. Setelah ditambah: atur SPV di bagian 4, aktifkan akun Store untuk toko itu, lalu upload inventory. Toko yang sudah punya data tidak bisa dihapus.${g54Available?' <b>Kosongkan Inventory</b> menghapus inventory aktif toko (riwayat upload &amp; SO tetap) agar bisa diganti file lain.':''}</p>
   <div class="toolbar store-add"><input class="input" id="stCode" maxlength="20" placeholder="Kode (contoh TPK-PLM)" style="text-transform:uppercase;max-width:190px"/><input class="input grow" id="stName" maxlength="80" placeholder="Nama toko (contoh Tigalapankaos Polman)"/><select class="input select" id="stArea">${areaOpts('')}</select>${btn('+ Tambah Toko','store-add','primary')}</div>
   <div class="tablewrap"><table><thead><tr><th>Kode</th><th>Nama</th><th>Area</th><th class="num">Inventory</th><th class="num">SO</th><th class="num">Akun</th><th>Aksi</th></tr></thead><tbody>
   ${list.map(x=>{const used=Number(x.inventory_count)||Number(x.so_count)||Number(x.user_count);const id=escapeHTML(x.code);return `<tr><td class="mono"><b>${id}</b>${x.active?'':' <small class="muted">(nonaktif)</small>'}</td>
    <td><input class="input" id="stn-${id}" maxlength="80" value="${escapeHTML(x.name)}"/></td>
    <td><select class="input select" id="sta-${id}">${areaOpts(x.area)}</select></td>
    <td class="num">${n(x.inventory_count)}</td><td class="num">${n(x.so_count)}</td><td class="num">${n(x.user_count)}</td>
-   <td><div class="row">${btn('Simpan','store-save','outline sm',{code:x.code})}${used?'<button class="btn danger sm" disabled title="Toko sudah punya inventory, SO, atau akun">Hapus</button>':btn('Hapus','store-del','danger sm',{code:x.code,name:x.name})}</div></td></tr>`}).join('')}
+   <td><div class="row">${btn('Simpan','store-save','outline sm',{code:x.code})}${g54Available&&Number(x.inventory_count)>0?btn('Kosongkan Inventory','g54-inv-clear','outline sm',{code:x.code,name:x.name,count:x.inventory_count}):''}${used?'<button class="btn danger sm" disabled title="Toko sudah punya inventory, SO, atau akun">Hapus</button>':btn('Hapus','store-del','danger sm',{code:x.code,name:x.name})}</div></td></tr>`}).join('')}
   </tbody></table></div></div>`;
 }
 async function reloadStores(){const me=await rpc('me');state.me=me;state.stores=me.stores||[];invalidateReportCache();try{await refreshDashboard()}catch(e){}}
@@ -3299,3 +3302,102 @@ ACT['drive-token']=async()=>{
  const out=await rpc('drive_setup',{...drvForm(),p_new_token:true});state.drv.token=out?.token||'';await showDrive();
 };
 ACT['drive-copy']=async()=>{try{await navigator.clipboard.writeText(state.drv.token);toast('Token disalin.')}catch(e){toast('Salin manual: pilih teks token lalu Ctrl+C.',true)}};
+
+/* ---------- v54: Edit mapping toko & PIC, akun tanpa toko, Kosongkan Inventory ---------- */
+let g54Available=true,g54Issues=null;
+async function g54Rpc(name,args){
+ if(!g54Available)return null;
+ try{const r=await rpc(name,args);if(name==='access_issues')g54Issues=r||[];return r}
+ catch(ex){if(rpcMissing(ex,name)){g54Available=false;g54Issues=null;return null}throw ex}
+}
+// spv_mapping bisa berisi beberapa baris per toko (lebih dari satu SPV) → satukan per toko
+function g54GroupMapping(rows){
+ const by=new Map();
+ for(const x of rows){
+  let g=by.get(x.code);
+  if(!g){g={...x,spv_users:[]};by.set(x.code,g)}
+  if(x.spv_user&&!g.spv_users.includes(x.spv_user))g.spv_users.push(x.spv_user);
+ }
+ return [...by.values()];
+}
+const g54UserName=id=>{const u=(state.g54?.users||[]).find(x=>x.id===id);return u?(u.name||u.email):'(akun tidak aktif)'};
+const g54StoreName=code=>{const s=(state.g54?.storeList||[]).find(x=>x.code===code)||state.stores.find(x=>x.code===code);return s?s.name:code};
+function g54StoreCell(x){
+ if(x.role!=='store')return '<span class="muted">—</span>';
+ const st=(state.g54?.storeList||state.stores).find(s=>s.code===x.store_code);
+ const bad=!st||st.active===false;
+ return `${escapeHTML(st?st.name:x.store_code||'—')}<br><small class="mono muted">${escapeHTML(x.store_code||'')}</small>${bad?'<br><small style="color:#b91c1c;font-weight:700">⚠ toko tidak aktif/tidak ada</small>':''}`;
+}
+function g54SpvCell(x){
+ if(x.role!=='spv')return '<span class="muted">—</span>';
+ const list=(x.spv_stores||[]);
+ return list.length?escapeHTML(list.map(g54StoreName).join(', ')):'<small style="color:#b91c1c;font-weight:700">⚠ belum ada toko</small>';
+}
+function g54SpvMapCell(x,spvs){
+ const names=x.spv_users.map(g54UserName);
+ return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:240px"><span class="small">${names.length?escapeHTML(names.join(', ')):'<span class="muted">— Belum ada SPV —</span>'}</span>${btn('Atur SPV','g54-store-spv','outline sm',{store:x.code,name:x.name,cur:x.spv_users.join(',')})}</div>`;
+}
+function g54IssuesHTML(){
+ if(!g54Available)return `<div class="card"><div class="note warning">Jalankan SQL 054 (202612210054_mapping_akses_hapus_inventory.sql) agar toko/role akun bisa diubah, SPV bisa banyak toko, dan inventory bisa dikosongkan.</div></div>`;
+ const list=g54Issues||[];
+ if(!list.length)return `<div class="card"><div class="card-head"><h3>Cek Akses Toko</h3><span class="chip green"><i></i>Semua akun aktif punya toko</span></div></div>`;
+ return `<div class="card"><div class="card-head"><h3>⚠ Akun yang tidak melihat toko</h3><span class="muted small">${n(list.length)} akun</span></div>
+  <p class="small muted">Akun berikut tidak akan melihat toko apa pun setelah login. Klik <b>Atur toko</b> untuk memperbaiki. Setelah disimpan, pengguna cukup menekan Refresh atau login ulang.</p>
+  <div class="tablewrap"><table><thead><tr><th>Akun</th><th>Role</th><th>Masalah</th><th>Aksi</th></tr></thead><tbody>${list.map(x=>`<tr><td><b>${escapeHTML(x.name)}</b><br><small class="mono muted">${escapeHTML(x.email)}</small></td><td>${chip(String(x.role).toUpperCase(),String(x.role).toUpperCase())}</td><td>${escapeHTML(x.reason||'')}${x.store_code?` <small class="mono muted">(${escapeHTML(x.store_code)})</small>`:''}</td><td>${btn('Atur toko','g54-access','primary sm',{id:x.id})}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+function g54ActiveStores(){return (state.g54?.storeList||state.stores).filter(s=>s.active!==false)}
+function g54Modal(id,title,sub,body,saveLabel){
+ $('#'+id)?.remove();
+ const ov=document.createElement('div');ov.id=id;ov.className='modal-bg';
+ ov.innerHTML=`<div class="modal" style="max-width:560px">
+  <div class="modal-head"><div><h3>${title}</h3><p>${sub}</p></div><button class="btn ghost" data-act="g54-close" data-id="${id}" aria-label="Tutup">✕</button></div>
+  <div style="display:grid;gap:10px;padding:4px 2px;max-height:60vh;overflow:auto">${body}</div>
+  <div class="modal-foot"><button class="btn outline" data-act="g54-close" data-id="${id}">Batal</button><button class="btn primary" id="${id}Save">${saveLabel}</button></div></div>`;
+ document.body.appendChild(ov);return ov;
+}
+ACT['g54-close']=async el=>{$('#'+el.dataset.id)?.remove()};
+const g54Checks=(name,items,sel)=>`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px">${items.map(([v,l])=>`<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="${name}" value="${escapeHTML(v)}" ${sel.includes(v)?'checked':''}/> ${escapeHTML(l)}</label>`).join('')||'<span class="muted small">Tidak ada pilihan.</span>'}</div>`;
+ACT['g54-access']=async el=>{
+ const u=(state.g54?.users||[]).find(x=>x.id===el.dataset.id);if(!u)throw Error('Akun tidak ditemukan. Muat ulang halaman.');
+ const stores=g54ActiveStores();
+ const body=`<label class="field"><span>Role</span><select class="input select" id="g54Role">${['store','spv','admin'].map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r.toUpperCase()}</option>`).join('')}</select></label>
+  <label class="field" id="g54StoreWrap"><span>Toko (akun Store)</span><select class="input select" id="g54Store"><option value="">— Pilih toko —</option>${stores.map(s=>`<option value="${escapeHTML(s.code)}" ${s.code===u.store_code?'selected':''}>${escapeHTML(s.name)} (${escapeHTML(s.code)})</option>`).join('')}</select></label>
+  <div id="g54SpvWrap"><div class="small" style="font-weight:700;margin-bottom:6px">Toko yang dipegang SPV ini</div>${g54Checks('g54spv',stores.map(s=>[s.code,s.name]),u.spv_stores||[])}</div>
+  <small class="muted">Admin melihat semua toko. Store hanya satu toko. SPV bisa beberapa toko. Pengguna cukup menekan Refresh/login ulang setelah disimpan.</small>`;
+ g54Modal('g54AccessModal','Ubah toko / role',`${escapeHTML(u.name||u.email)} · <span class="mono small">${escapeHTML(u.email)}</span>`,body,'Simpan akses');
+ const sync=()=>{const r=$('#g54Role').value;$('#g54StoreWrap').style.display=r==='store'?'':'none';$('#g54SpvWrap').style.display=r==='spv'?'':'none'};
+ $('#g54Role').onchange=sync;sync();
+ $('#g54AccessModalSave').onclick=async()=>{
+  const role=$('#g54Role').value,store=role==='store'?$('#g54Store').value:null;
+  const spv=[...document.querySelectorAll('input[name="g54spv"]:checked')].map(x=>x.value);
+  if(role==='store'&&!store)return toast('Pilih toko untuk akun Store.',true);
+  if(role==='spv'&&!spv.length&&!confirm('SPV ini belum dipetakan ke toko mana pun, sehingga tidak akan melihat toko. Tetap simpan?'))return;
+  const b=$('#g54AccessModalSave');b.disabled=true;
+  try{await rpc('user_access_save',{p_user:u.id,p_role:role,p_store:store,p_spv_stores:role==='spv'?spv:null});
+   $('#g54AccessModal')?.remove();toast('Akses akun disimpan');await reloadStores();await render()}
+  catch(ex){toast(ex.message,true);b.disabled=false}
+ };
+};
+ACT['g54-store-spv']=async el=>{
+ const cur=(el.dataset.cur||'').split(',').filter(Boolean),spvs=state.g54?.spvs||[];
+ const body=spvs.length?g54Checks('g54st',spvs.map(s=>[s.id,s.name||s.email]),cur):'<div class="note warning">Belum ada akun SPV aktif. Ubah role akun menjadi SPV dulu di bagian 2.</div>';
+ g54Modal('g54SpvModal','Atur SPV toko',`${escapeHTML(el.dataset.name)} · <span class="mono small">${escapeHTML(el.dataset.store)}</span>`,body+'<small class="muted">Centang satu atau beberapa SPV. Kosongkan semua centang untuk melepas SPV dari toko ini.</small>','Simpan SPV');
+ $('#g54SpvModalSave').onclick=async()=>{
+  const ids=[...document.querySelectorAll('input[name="g54st"]:checked')].map(x=>x.value);
+  const b=$('#g54SpvModalSave');b.disabled=true;
+  try{await rpc('store_spv_set',{p_store:el.dataset.store,p_users:ids});$('#g54SpvModal')?.remove();toast('SPV Mapping disimpan');await render()}
+  catch(ex){toast(ex.message,true);b.disabled=false}
+ };
+};
+ACT['g54-inv-clear']=async el=>{
+ const code=el.dataset.code,name=el.dataset.name||code;
+ if(!code)throw Error('Pilih toko terlebih dahulu.');
+ const typed=prompt(`KOSONGKAN INVENTORY ${name} (${code})?\n\n${n(el.dataset.count||0)} item inventory aktif akan dihapus agar bisa diganti file lain.\nRiwayat upload, SO, BA, dan Selisih Berulang TIDAK dihapus.\nDitolak bila toko masih punya SO COUNTING/RECOUNT/SUBMITTED.\n\nKetik kode toko ${code} untuk melanjutkan:`);
+ if(typed===null)return;
+ if(typed.trim().toUpperCase()!==code.toUpperCase())throw Error('Kode toko tidak sama. Inventory tidak dihapus.');
+ let out;
+ try{out=await rpc('inventory_clear',{p_stores:[code]})}
+ catch(ex){if(rpcMissing(ex,'inventory_clear')){g54Available=false;throw Error('Jalankan SQL 054 (202612210054_mapping_akses_hapus_inventory.sql) terlebih dahulu.')}throw ex}
+ toast(`Inventory ${name} dikosongkan: ${n(out.deleted)} item dihapus. Silakan upload file pengganti.`);
+ invalidateReportCache();await refreshDashboard();await render();
+};
