@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261221-v054';
+export const APP_VERSION='20261223-v055';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear']);
+const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -393,7 +393,8 @@ async function showTracking(){
  ${rows.map(r=>`<tr><td class="track-time">${trackDateTime(r.at)}</td><td>${escapeHTML(r.store_name||r.store_code)}</td><td class="track-name">${escapeHTML(r.name)}</td><td>${escapeHTML(r.category||'—')}<span class="track-color">${escapeHTML(r.color||'—')}</span></td><td>${kind(r)}</td><td class="num">${trackNum(r.system)}</td><td class="num">${trackNum(r.actual)}</td><td class="num">${r.difference===null||r.difference===undefined?'—':signed(r.difference)}</td><td>${escapeHTML(r.actor||'—')}</td><td><details class="track-details"><summary>Lihat</summary><div class="track-detail-box">${detail(r)}</div></details></td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada riwayat yang cocok dengan filter. Coba perluas rentang tanggal atau ubah kategori.</td></tr>'}
  </tbody></table></div>
  <div class="pager"><span class="small muted">${n(d.total_filtered?t.offset+1:0)}–${n(Math.min(t.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} aktivitas</span><div class="row">${btn('← Sebelumnya','track-prev','outline')}${btn('Berikutnya →','track-next','outline')}</div></div>
- <p class="small muted">Catatan: petugas yang tampil adalah pengguna terakhir yang menyimpan/mengubah baris, bukan bukti identitas orang yang memegang barang. Ketika SO belum Approved, akun Store tidak dapat melihat stok sistem, angka selisih, atau hasil koreksi SPV.</p></div>`;
+ <p class="small muted">Catatan: petugas yang tampil adalah pengguna terakhir yang menyimpan/mengubah baris, bukan bukti identitas orang yang memegang barang. Ketika SO belum Approved, akun Store tidak dapat melihat stok sistem, angka selisih, atau hasil koreksi SPV.</p></div>
+ <div class="card"><div class="card-head"><div><h3>Riwayat dari SO yang sudah dibersihkan</h3><p class="muted small">Memakai filter toko, nama, kategori, warna, dan tanggal di atas. Dimuat hanya saat tombol ditekan.</p></div>${btn('Tampilkan dari arsip','trackarc-open','outline')}</div><div id="trackArc"></div></div>`;
 }
 ACT['track-apply']=async()=>{
  const t=state.tracking;
@@ -2002,7 +2003,7 @@ async function showExport(){
     <td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td>
     <td class="num">${n(r.scope_count)}</td><td class="num">${n(r.tally)}</td><td class="num">${n(r.variance)}</td>
     <td>${r.archived?chip('APPROVED','Dibersihkan'):chip('APPROVED')}${driveBadge(links[r.id],r)}</td>
-    <td class="actions">${isAdmin()?btn('Hapus Permanen','so-hard-del','danger',{id:r.id}):''}${r.archived?btn('Ringkasan','so-sum','outline sm',{id:r.id,from:'export'}):`${canManage()?btn('Bersihkan','exp-archive','danger',{id:r.id}):''}`}</td></tr>`;
+    <td class="actions">${isAdmin()?btn('Hapus Permanen','so-hard-del','danger',{id:r.id}):''}${btn('Ringkasan','so-sum','outline sm',{id:r.id,from:'export'})}${r.archived?'':canManage()?btn('Bersihkan','exp-archive','danger',{id:r.id}):''}</td></tr>`;
  const mFolders=[...months.keys()].sort().reverse().map(k=>{const g=months.get(k);const left=g.filter(r=>!r.archived).length;const isOpen=(x.months||{})[k]!==false;
    return `<details class="card store-folder month-folder" data-mkey="${k}"${isOpen?' open':''}><summary><span class="sf-name">${mLabel(k)}</span><span class="sf-meta">${n(g.length)} SO · ${n(left)} belum dibersihkan</span></summary>
    <div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th class="num">Item</th><th class="num">Tally</th><th class="num">Selisih</th><th>Status</th><th>Action</th></tr></thead><tbody>${g.map(expRowHTML).join('')}</tbody></table></div></details>`}).join('');
@@ -2016,8 +2017,8 @@ async function showExport(){
   <div class="filters"><select class="input select" data-change="exp-store">${storeOptions(x.store,true)}</select>${rangeControlHTML('exp',x.range)}</div>
   <div class="pills"><span class="pill-stat">APPROVED belum dibersihkan · ${n(openCnt)}</span><span class="pill-stat ok">Sudah dibersihkan · ${n(rows.length-openCnt)}</span></div>
  </div>
- <div class="note info">☁ <b>Otomatis:</b> bila Arsip Google Drive aktif, SO APPROVED diupload ke Drive (Tahun/Bulan/Toko), diverifikasi, lalu detailnya dibersihkan sendiri. Lihat menu <b>Arsip Google Drive</b>. Cara manual tetap bisa:</div>
- <div class="note info">Alur aman: <b>1)</b> pilih SO → <b>2)</b> Export CSV → <b>3)</b> simpan file ke Drive → <b>4)</b> Bersihkan. Pembersihan menghapus detail Item dari database; ringkasan selisih dan nilai tetap dipakai Dashboard.</div>
+ <div class="note info">☁ <b>Otomatis:</b> bila Arsip Google Drive aktif, SO APPROVED diupload ke Drive (Tahun/Bulan/Toko), diverifikasi, lalu detailnya <b>langsung dibersihkan sendiri</b>, termasuk SO yang punya selisih atau BA-nya belum selesai. BA dan daftar item tetap bisa dibuka lewat <b>Ringkasan</b>. Cara manual tetap bisa:</div>
+ <div class="note info">Alur aman: <b>1)</b> pilih SO → <b>2)</b> Export CSV → <b>3)</b> simpan file ke Drive → <b>4)</b> Bersihkan. Pembersihan memindahkan detail Item ke arsip ringkas; ringkasan selisih dan nilai tetap dipakai Dashboard.</div>
  <div class="card">
   <div class="bulkbar"><button class="btn outline" data-act="exp-all">Pilih semua</button><button class="btn outline" data-act="exp-none">Kosongkan</button>
    <button class="btn dark" data-act="exp-bulk-csv">⤓ Export CSV terpilih</button>${canManage()?'<button class="btn danger" data-act="exp-bulk-clean">Export & bersihkan terpilih</button>':''}
@@ -2042,7 +2043,7 @@ ACT['exp-bulk-clean']=async()=>{
  state.exp.sel=new Set();await refreshDashboard();await render();
 };
 ACT['exp-archive']=async el=>{
- if(!confirm('Pastikan CSV sudah di-export dan tersimpan di Drive. Detail item SO ini akan dihapus dari database (ringkasan tetap disimpan). Lanjutkan?'))return;
+ if(!confirm('Pastikan CSV sudah di-export dan tersimpan di Drive. Detail item SO ini dipindahkan ke arsip ringkas (ringkasan, BA, dan riwayat item tetap bisa dibuka). Lanjutkan?'))return;
  const out=await rpc('archive_cycles',{p_cycles:[el.dataset.id]});toast(`SO dibersihkan: ${n(out.archived_skus)} item`);
  await refreshDashboard();await render();
 };
@@ -2576,6 +2577,8 @@ ACT['cov-sync-apply']=async()=>{
 ACT['so-hard-del']=async el=>{
  const id=el.dataset.id;
  if(!confirm('HAPUS PERMANEN SO ini dari database dan aplikasi?\n\nDetail item dihapus, rasio item dikembalikan, dan SO tidak lagi dihitung di dashboard. Tidak perlu export. Lanjutkan?'))return;
+ // v55: detail yang sudah dibersihkan dikembalikan dulu supaya rasio item ikut dikoreksi. Tanpa arsip ringkas: aturan lama.
+ try{await rpc('archive_restore',{p_cycle:id})}catch(e){}
  const out=await rpc('hard_delete',{p_cycles:[id]});
  toast(out.archived_rounds_not_reverted
   ?'SO dihapus. Detail historis sudah dibersihkan; periksa Audit Rasio dan gunakan Buka Kunci Master jika perlu.'
@@ -2751,7 +2754,7 @@ async function showBA(){
  const allOn=rows.length>0&&rows.every(x=>b.sel.has(x.id));
  const act=(lbl,k,c,kind)=>`<button class="btn ${kind}" data-act="ba-run" data-do="${k}" ${c?'':'disabled'}>${lbl} (${n(c)})</button>`;
  $('#content').innerHTML=`<div class="card">
-  <div class="card-head"><div><h3>Berita Acara SO</h3><p class="muted small">SPV menandatangani dahulu, lalu Manager menyetujui. Unduh untuk Drive, export CSV untuk Moka, lalu bersihkan dari database.</p></div><span class="chip blue"><i></i>${n(all.length)} BA aktif</span></div>
+  <div class="card-head"><div><h3>Berita Acara SO</h3><p class="muted small">SPV menandatangani dahulu, lalu Manager menyetujui. Unduh untuk Drive dan export CSV untuk Moka. BA tidak perlu dibersihkan agar SO bisa dibersihkan: detail SO sudah dibersihkan otomatis setelah backup Drive.</p></div><span class="chip blue"><i></i>${n(all.length)} BA aktif</span></div>
   ${b.hasMeta?typeTabsHTML('ba',tabRows):''}
   <div class="ba-tabs">${BA_LABEL.map(([k,l])=>`<button class="tab ${b.status===k?'on':''}" data-act="ba-filter" data-k="${k}">${l} <b>${n(all.filter(x=>BA_MATCH[k](x)&&(b.store==='ALL'||x.store_code===b.store)&&(!b.hasMeta||soTypeOf(x)===typeTabs().ba)).length)}</b></button>`).join('')}</div>
   <div class="ba-bulk no-print"><select class="input" data-change="ba-store"><option value="ALL">Semua toko</option>${stores.map(([c,nm])=>`<option value="${escapeHTML(c)}" ${b.store===c?'selected':''}>${escapeHTML(nm||c)}</option>`).join('')}</select>${rstHTML('ba')}</div>
@@ -3183,7 +3186,7 @@ async function showSummary(){
  const driveCard=url
   ?`<div class="card drive-card"><div class="card-head"><div><h3>☁ Detail item di Google Drive</h3><p class="muted small">${escapeHTML(d.drive_path||'')}${d.drive_rows?` · ${n(d.drive_rows)} baris`:''} · diupload ${fmtDT(d.drive_uploaded_at)}</p></div>
      <a class="btn primary" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">Buka detail di Drive ↗</a></div>
-     ${d.archived?'<div class="note info">Detail per item sudah dihapus dari database agar aplikasi tetap ringan. Angka di atas adalah ringkasan yang disimpan permanen; detail lengkap ada di file Drive.</div>':'<div class="note info">File Drive sudah terverifikasi. Detail masih ada di database sampai syarat pembersihan terpenuhi (mis. BA selesai dan dibersihkan).</div>'}</div>`
+     ${d.archived?'<div class="note info">Detail sudah dibersihkan dari tabel aktif agar aplikasi tetap ringan. Angka di atas adalah ringkasan yang disimpan permanen; file lengkap ada di Drive.</div>':'<div class="note info">File Drive sudah terverifikasi. Detail dibersihkan otomatis pada jadwal berikutnya (tiap 1 jam), atau 3 hari setelah dikembalikan Admin.</div>'}</div>`
   :d.archived?`<div class="note info">Detail item SO ini sudah dibersihkan secara manual (Export &amp; Pembersihan). File CSV disimpan oleh SPV/Admin saat export.</div>`
   :mgr?'':`<div class="note info">Ringkasan ini diambil langsung dari server. Detail per item dapat dilihat SPV/Admin di menu Validasi.</div>`;
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="sum-back">← Kembali</button><span class="muted small">${escapeHTML(d.store_name||labelStore(d.store_code))}</span></div>
@@ -3193,8 +3196,54 @@ async function showSummary(){
  <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g','Akurasi Item',P(acc),'tally / (tally + selisih)')}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
  ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}${mini('','Nilai Sistem',rp(s.sys_value),'')}${mini('r','Kurang',rp(s.missing_value),'nilai')}${mini('g','Lebih',rp(s.surplus_value),'nilai')}</div>`:''}
  ${driveCard}
+ <div id="arcBox"></div>
  ${mgr&&!d.archived&&['SUBMITTED','APPROVED'].includes(d.status)?`<div class="row">${btn('Buka detail Validasi','val-open','outline',{id:d.cycle_id,store:d.store_code})}</div>`:''}`;
+ if(d.status==='APPROVED'){state.arc={cycle:id,filter:'VARIANCE',search:'',offset:0,variance:Number(s.variance)||0};await loadArchiveItems()}
 }
+
+/* ---------- v55: daftar item & BA dari arsip ringkas (SO yang sudah dibersihkan) ---------- */
+async function loadArchiveItems(){
+ const a=state.arc,box=$('#arcBox');if(!a||!box)return;
+ let d;
+ try{d=await rpc('archive_items',{p_cycle:a.cycle,p_search:a.search,p_filter:a.filter,p_offset:a.offset,p_limit:50})}
+ catch(e){if(rpcMissing(e,'archive_items'))return;throw e}
+ if(state.arc!==a||!box.isConnected)return;
+ a.total=d.total;
+ const store=state.me.role==='store',ba=d.ba;
+ const baCard=store||(!ba&&!(d.can_ba&&a.variance))?'':`<div class="card"><div class="card-head"><div><h3>Berita Acara</h3><p class="muted small">${ba?`<b class="mono">${escapeHTML(ba.ba_no)}</b> · ${ba.cleaned?'isi BA sudah dibersihkan, lihat file di Drive':ba.adj_at?'sudah di-adjust oleh '+escapeHTML(ba.adj_name||''):ba.mgr_at?'disetujui '+escapeHTML(ba.mgr_name||'')+', siap di-adjust':ba.spv_at?'menunggu Manager':'menunggu tanda tangan SPV'}`:'Belum dibuat. BA tetap bisa dibuat walaupun detail SO sudah dibersihkan.'}</p></div>
+   <div class="row">${ba?(ba.cleaned?'':btn('Buka BA','arc-ba','primary',{id:ba.id})):btn('Buat BA','ba-create','primary',{id:a.cycle})}</div></div></div>`;
+ box.innerHTML=`${baCard}<div class="card"><div class="card-head"><div><h3>Riwayat item</h3><p class="muted small">${d.available?'Dibuka dari arsip hanya saat halaman ini dibuka, jadi tidak membebani menu lain.':'SO ini dibersihkan sebelum versi 055. Daftar item hanya ada di file Drive/CSV.'}</p></div>
+   ${d.can_restore?btn('Kembalikan detail','arc-restore','outline',{id:a.cycle}):''}</div>
+  ${d.available?`<div class="toolbar"><div class="seg"><button class="${a.filter==='VARIANCE'?'on':''}" data-act="arc-filter" data-v="VARIANCE">Selisih</button><button class="${a.filter==='ALL'?'on':''}" data-act="arc-filter" data-v="ALL">Semua item</button></div>
+   <input id="arcSearch" class="input grow" placeholder="Cari nama item" maxlength="120" value="${escapeHTML(a.search)}"/>${btn('Cari','arc-find','outline')}</div>
+  <div class="tablewrap"><table><thead><tr><th>Item</th>${store?'':'<th class="num">Sistem</th>'}${POS.map(([,l])=>`<th class="num">${l}</th>`).join('')}<th class="num">Aktual</th>${store?'':'<th class="num">Selisih</th>'}<th>Status</th><th>Alasan</th></tr></thead><tbody>
+  ${d.items.map(x=>`<tr><td>${escapeHTML(x.name)}<br><small class="muted">${escapeHTML(x.category||'')}${x.team?' · '+escapeHTML(x.team):''}</small></td>${store?'':`<td class="num">${trackNum(x.system)}</td>`}${POS.map(([k])=>`<td class="num">${trackNum(x[k])}</td>`).join('')}<td class="num"><b>${trackNum(x.actual)}</b></td>${store?'':`<td class="num">${signed(x.diff)}</td>`}<td>${chip(x.status)}</td><td class="small">${escapeHTML(x.reason||'—')}</td></tr>`).join('')||`<tr><td colspan="10" class="empty">${a.filter==='VARIANCE'&&!a.search?'Tidak ada item selisih.':'Tidak ada item.'}</td></tr>`}</tbody></table></div>
+  <div class="pager"><span class="small muted">${n(d.total?a.offset+1:0)}–${n(Math.min(a.offset+50,d.total))} dari ${n(d.total)} item</span><div class="row">${btn('← Sebelumnya','arc-prev','outline')}${btn('Berikutnya →','arc-next','outline')}</div></div>`:''}</div>`;
+}
+ACT['arc-filter']=async el=>{const a=state.arc;a.filter=el.dataset.v;a.search=$('#arcSearch')?.value.trim()||'';a.offset=0;await loadArchiveItems()};
+ACT['arc-find']=async()=>{const a=state.arc;a.search=$('#arcSearch').value.trim();a.offset=0;await loadArchiveItems()};
+ACT['arc-prev']=async()=>{const a=state.arc;if(!a.offset)return;a.offset=Math.max(0,a.offset-50);await loadArchiveItems()};
+ACT['arc-next']=async()=>{const a=state.arc;if(a.offset+50>=(a.total||0))return;a.offset+=50;await loadArchiveItems()};
+ACT['arc-ba']=async el=>{baState().open=el.dataset.id;state.page='ba';await render()};
+ACT['arc-restore']=async el=>{
+ if(!confirm('Kembalikan detail SO ini ke tabel aktif?\n\nGunakan hanya bila perlu Revalidasi. Detail dibersihkan lagi otomatis setelah 3 hari.'))return;
+ const o=await rpc('archive_restore',{p_cycle:el.dataset.id});toast(`${n(o.rows)} baris detail dikembalikan.`);await render();
+};
+const trackArcArgs=t=>({p_store:t.store||'',p_search:t.search,p_category:t.category,p_color:t.color,p_start:t.from||null,p_end:t.to||null,p_month:t.month?Number(t.month):null,p_year:t.year?Number(t.year):null,p_offset:t.arcOffset||0,p_limit:50});
+async function loadTrackArchive(){
+ const t=state.tracking,box=$('#trackArc');if(!box)return;
+ let d;
+ try{d=await rpc('archive_track',trackArcArgs(t))}
+ catch(e){if(rpcMissing(e,'archive_track'))throw Error('Jalankan SQL 055 sebelum membuka tracking dari arsip.');throw e}
+ if(!box.isConnected)return;
+ const store=state.me.role==='store',o=t.arcOffset||0;t.arcTotal=d.total;
+ box.innerHTML=`<div class="tablewrap"><table><thead><tr><th>Tanggal</th><th>Toko</th><th>Item</th>${store?'':'<th class="num">Sistem</th>'}<th class="num">Aktual</th>${store?'':'<th class="num">Selisih</th>'}<th>Status</th><th>Petugas</th><th>Alasan</th><th>SO</th></tr></thead><tbody>
+  ${d.items.map(x=>`<tr><td>${fmtDate(x.so_date)}</td><td>${escapeHTML(x.store_name)}</td><td>${escapeHTML(x.name)}<br><small class="muted">${escapeHTML(x.category||'')}</small></td>${store?'':`<td class="num">${trackNum(x.system)}</td>`}<td class="num"><b>${trackNum(x.actual)}</b></td>${store?'':`<td class="num">${signed(x.diff)}</td>`}<td>${chip(x.status)}</td><td class="small">${escapeHTML(x.actor||'—')}<br><span class="muted">Approve: ${escapeHTML(x.approved_by||'—')}</span></td><td class="small">${escapeHTML(x.reason||'—')}</td><td>${btn(x.reference,'so-sum','ghost sm',{id:x.cycle_id,from:'tracking'})}</td></tr>`).join('')||'<tr><td colspan="10" class="empty">Tidak ada item di arsip pada filter ini.</td></tr>'}</tbody></table></div>
+  <div class="pager"><span class="small muted">${n(d.total?o+1:0)}–${n(Math.min(o+50,d.total))} dari ${n(d.total)} item</span><div class="row">${btn('← Sebelumnya','trackarc-prev','outline')}${btn('Berikutnya →','trackarc-next','outline')}</div></div>`;
+}
+ACT['trackarc-open']=async()=>{state.tracking.arcOffset=0;await loadTrackArchive()};
+ACT['trackarc-prev']=async()=>{const t=state.tracking;if(!t.arcOffset)return;t.arcOffset=Math.max(0,t.arcOffset-50);await loadTrackArchive()};
+ACT['trackarc-next']=async()=>{const t=state.tracking;if((t.arcOffset||0)+50>=(t.arcTotal||0))return;t.arcOffset=(t.arcOffset||0)+50;await loadTrackArchive()};
 
 /* ---------- Menu Versi Aplikasi ---------- */
 function uaLabel(ua){
@@ -3253,17 +3302,19 @@ async function showDrive(){
  try{d=await rpc('drive_status')}
  catch(e){if(sql050Missing(e))throw Error('Menu Arsip Google Drive membutuhkan SQL 050. Jalankan supabase/migrations/202612160050_sinkron_versi_drive.sql di Supabase.');throw e}
  const c=d.counts||{},adm=!!d.is_admin;
+ const ar=await rpc('archive_stats').catch(()=>null);
  const folderUrl=`https://drive.google.com/drive/folders/${encodeURIComponent(d.root_folder_id||'')}`;
  const stale=d.enabled&&(!d.last_run_at||Date.now()-new Date(d.last_run_at).getTime()>3*3600000);
- const WHY={MENUNGGU_BA:'Ada selisih dan BA belum dibuat. Detail dihapus setelah BA selesai, diexport & dibersihkan.',MENUNGGU_BA_DIBERSIHKAN:'BA belum diexport & dibersihkan. Detail dihapus otomatis setelahnya.',ADMIN_TOKEN_TIDAK_AKTIF:'Admin pembuat token sudah tidak aktif. Buat token baru.'};
+ const WHY={MENUNGGU_BA:'Ada selisih dan BA belum dibuat. Detail dihapus setelah BA selesai, diexport & dibersihkan.',MENUNGGU_BA_DIBERSIHKAN:'BA belum diexport & dibersihkan. Detail dihapus otomatis setelahnya.',DITAHAN_ADMIN:'Detail dikembalikan Admin. Dibersihkan lagi otomatis setelah 3 hari.',ADMIN_TOKEN_TIDAK_AKTIF:'Admin pembuat token sudah tidak aktif. Buat token baru.'};
  const msg=m=>WHY[m]||String(m||'').replace(/^ARSIP_DITOLAK: /,'Ditolak aturan pembersihan: ');
- const EV={UPLOAD_TERVERIFIKASI:'green',DETAIL_DIHAPUS:'green',BELUM_DIBERSIHKAN:'orange',VERIFIKASI_GAGAL:'red',ERROR:'red',RUN:'blue',ANTRI_ULANG:'blue'};
+ const EV={UPLOAD_TERVERIFIKASI:'green',DETAIL_DIHAPUS:'green',BELUM_DIBERSIHKAN:'orange',VERIFIKASI_GAGAL:'red',ERROR:'red',RUN:'blue',ANTRI_ULANG:'blue',DETAIL_DIKEMBALIKAN:'blue'};
  $('#content').innerHTML=`<div class="db-grid">
    <div class="db-tile"><small>SO sudah di Drive</small><b>${n(c.uploaded)}</b><span>terverifikasi jumlah baris + MD5</span></div>
    <div class="db-tile"><small>Detail sudah dihapus</small><b>${n(c.cleaned_drive)}</b><span>ringkasan tetap tampil + link Drive</span></div>
-   <div class="db-tile"><small>Di Drive, belum dibersihkan</small><b>${n(c.uploaded_not_cleaned)}</b><span>menunggu BA / syarat lain</span></div>
+   <div class="db-tile"><small>Di Drive, belum dibersihkan</small><b>${n(c.uploaded_not_cleaned)}</b><span>${ar?.ready?'dibersihkan otomatis tiap 1 jam':'menunggu BA / syarat lain'}</span></div>
    <div class="db-tile"><small>APPROVED belum diupload</small><b>${n(c.approved_not_uploaded)}</b><span>akan diproses otomatis</span></div>
  </div>
+ ${ar?`<div class="note ${ar.ready?'success':'warning'}">${ar.ready?`Pembersihan otomatis setelah backup <b>aktif</b>. Tabel aktif: <b>${n(ar.active_lines)}</b> baris (${bytes(ar.lines_bytes)}). Arsip ringkas: <b>${n(ar.pack_cycles)}</b> SO, ${n(ar.pack_lines)} item (${bytes(ar.pack_bytes)}).`:`Pembersihan otomatis untuk SO berselisih <b>belum aktif</b>: ${escapeHTML(ar.patch||'jalankan SQL 055')}`}</div>`:'<div class="note warning">SQL 055 belum dijalankan. SO yang punya selisih masih menunggu BA diexport &amp; dibersihkan.</div>'}
  <div class="card"><div class="card-head"><div><h3>Status</h3><p class="muted small">Struktur folder: <b>Tahun / Bulan / Toko</b> / file CSV per SO, contoh <span class="mono">2026 / 12 - Desember / Tigalapankaos Toraja (TPK-TRJ) / SO-P-TPK-TRJ-011226-001.csv</span></p></div>
    <div class="row">${d.enabled?chip('APPROVED','Aktif'):chip('BELUM','Nonaktif')}<a class="btn outline" href="${escapeHTML(folderUrl)}" target="_blank" rel="noopener noreferrer">Buka folder Drive ↗</a></div></div>
   <div class="drv-grid small"><div><span class="muted">Token Apps Script</span><b>${d.has_token?'Sudah dibuat'+(d.token_admin?' · '+escapeHTML(d.token_admin):''):'Belum dibuat'}</b></div>
@@ -3290,7 +3341,7 @@ async function showDrive(){
    <li>Pilih fungsi <b>setup</b> → Run → izinkan akses Drive. Ini membuat jadwal otomatis tiap 1 jam.</li>
    <li>Pilih fungsi <b>runArchive</b> → Run untuk uji pertama, lalu Refresh halaman ini dan cek Log.</li>
   </ol></details>`:''}
- <div class="note info"><b>Pengaman:</b> detail SO hanya dihapus bila (1) file CSV berhasil dibuat di Drive, (2) file dibaca ulang dari Drive dan jumlah baris + MD5 isinya sama persis dengan database, (3) SO tanpa selisih, atau BA-nya sudah diexport &amp; dibersihkan, dan (4) aturan pembersihan lama terpenuhi. Jika verifikasi gagal, data tidak disentuh dan dicoba lagi pada jadwal berikutnya. Ringkasan (total item, tally, selisih, qty, nilai) tetap tersimpan dan tampil di aplikasi bersama link file Drive. Jangan menghapus file di Drive: setelah dibersihkan, file itulah satu-satunya salinan detail.</div>
+ <div class="note info"><b>Pengaman:</b> detail SO hanya dihapus bila (1) file CSV berhasil dibuat di Drive, (2) file dibaca ulang dari Drive dan jumlah baris + MD5 isinya sama persis dengan database, dan (3) arsip ringkas berhasil disimpan. SO berselisih tidak perlu menunggu BA: BA tetap bisa dibuat, ditandatangani, dan diunduh setelahnya. Jika verifikasi gagal, data tidak disentuh dan dicoba lagi pada jadwal berikutnya. Ringkasan (total item, tally, selisih, qty, nilai) tetap tersimpan dan tampil di aplikasi bersama link file Drive. Jangan menghapus file di Drive: file itu adalah backup resmi, dan untuk SO yang dibersihkan sebelum versi 055 menjadi satu-satunya salinan detail.</div>
  <div class="card"><div class="card-head"><div><h3>Log 60 aktivitas terakhir</h3></div></div>
   ${(d.logs||[]).length?`<div class="tablewrap"><table><thead><tr><th>Waktu</th><th>Toko</th><th>SO</th><th>Event</th><th>Pesan</th></tr></thead><tbody>${d.logs.map(x=>`<tr><td>${fmtDT(x.at)}</td><td>${escapeHTML(x.store_name||x.store_code||'-')}</td><td class="mono">${escapeHTML(x.no||'-')}</td><td><span class="chip ${EV[x.event]||'gray'}"><i></i>${escapeHTML(x.event)}</span></td><td class="small">${escapeHTML(msg(x.message))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty small">Belum ada aktivitas. Setelah Apps Script dipasang, log muncul di sini.</div>'}
  </div>`;
