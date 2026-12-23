@@ -1585,3 +1585,24 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 .cyc-group{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .cyc-glabel{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;min-width:84px}
 .cyc-group.grand .cyc-glabel{color:#6d28d9}.cyc-group.partial .cyc-glabel{color:#c2410c}
+
+/* v56: Cakupan Item sederhana */
+.cov-progress>div:first-child{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.cov-tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0 10px}
+.cov-tile{font:inherit;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--ink)}
+.cov-tile small{display:block;color:#475569;font-size:12px}
+.cov-tile b{font-size:21px;font-variant-numeric:tabular-nums}
+.cov-tile.a b{color:#b45309}.cov-tile.g b{color:#047857}.cov-tile.o b{color:#c2410c}.cov-tile.b b{color:#1d4ed8}
+.cov-tile:hover{border-color:#fdba74}
+.cov-tile.on{border-color:var(--or);background:#fff7ed;box-shadow:inset 0 -3px 0 var(--or)}
+.cov-more{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.cov-more .select{width:auto;min-width:200px}
+.cov-help summary,.cov-admin summary{cursor:pointer}
+.cov-help[open]{flex-basis:100%}
+.cov-help p{margin:6px 0 0}
+.cov-picked{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:8px 12px;margin-bottom:10px}
+.cov-status{display:flex;gap:6px;flex-wrap:wrap}
+.cov-empty h3{margin:0 0 6px}
+.cov-admin{margin-top:12px}
+.cov-admin #covSync:not(:empty){margin-top:10px}
+@media(max-width:760px){.cov-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.cov-table{min-width:0}.cov-table .nm{min-width:150px}}

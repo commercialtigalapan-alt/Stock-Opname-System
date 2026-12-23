@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261223-v055';
+export const APP_VERSION='20261224-v056';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -60,7 +60,7 @@ const rpc=async(name,args={})=>{busy(1);try{
  const {data,error}=await sb.rpc('tsi_so_'+name,args);
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
- if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,args.p_store||null)}
+ if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
  else if(name==='save_counts'||name==='save_row_with_status'||name==='save_pos')invalidateReportCache();
  return data;
 }finally{busy(-1)}};
@@ -250,7 +250,7 @@ const PAGE={
  dashboard:['Dashboard','Ringkasan operasional Stock Opname'],
  schedule:['SO Schedule','Jadwal Partial dan Grand Stock Opname per toko'],
  count:['SO Counting','Hitung stok per posisi di desktop, tablet, atau smartphone'],
- coverage:['Cakupan Item','Bukti fisik dan penyelesaian cakupan (termasuk Lewati barang tidak tersedia)'],
+ coverage:['Cakupan Item','Item mana yang sudah dan belum di-SO di setiap toko'],
  tracking:['Tracking SO','Riwayat fisik, petugas, tanggal, status dan item dilewati per toko'],
  repeat:['Selisih Berulang','Item yang selisih lagi setelah pernah di-SO: tanggal SO, PIC, alasan, dan catatan berulang'],
  validation:['Validasi SPV','Review hasil counting toko, validasi selisih, lalu approve SO'],
@@ -598,7 +598,7 @@ function resetPage(p){
  else if(p==='exp'){state.exp.store='';state.exp.range=newRange();state.exp.sel=new Set()}
  else if(p==='count'){Object.assign(state.count,{offset:0,search:'',filter:'ALL',team:'',listQ:''})}
  else if(p==='validation'){Object.assign(state.validation,{offset:0,search:'',filter:'VARIANCE',status:'ALL',listQ:''})}
- else if(p==='cov'){Object.assign(state.cov,{filter:'ALL',search:'',offset:0})}
+ else if(p==='cov'){Object.assign(state.cov,{filter:'ALL',search:'',offset:0,sel:new Set(),selectMode:'MANUAL'})}
  else if(p==='ba'&&state.ba){state.ba.status='ALL';state.ba.store='ALL'}
 }
 const rstHTML=p=>`<button class="btn ghost sm filter-reset" data-act="filters-reset" data-p="${p}" title="Kembalikan filter di blok ini ke awal">↺ Reset</button>`;
@@ -2270,67 +2270,91 @@ async function loadAudit(){
 /* ---------- Mulai ---------- */
 (async()=>{const {data:{session}}=await sb.auth.getSession();if(session)await start();else loginView()})();
 
-/* ---------- Cakupan Item v40: status berdasarkan bukti SO, pilih manual/halaman/hasil filter ---------- */
+/* ---------- Cakupan Item (v56): satu tampilan sederhana ----------
+   Kartu angka = tombol filter, satu jalan untuk Lewati (panduan "Barang tidak ada"), tindakan massal hanya
+   muncul saat ada item dicentang, dan alat Admin dilipat di bawah. Bila kosong, penyebabnya dijelaskan. */
 const covClearSelection=()=>{state.cov.sel=new Set();state.cov.selectMode='MANUAL'};
 const covSelectedCount=()=>{const c=state.cov;return c.selectMode==='FILTER'?Number(c.data?.total_filtered||0):c.sel.size};
+const covInvCount=code=>{const s=state.dashboard.find(x=>x.code===code);return s?Number(s.inventory_count)||0:null};
+const COV_LABEL={ALL:'Semua item',BELUM:'Belum dihitung',SUDAH:'Sudah dihitung',DILEWATI:'Dilewati',DIPILIH:'Bisa di-SO sekarang',TERKUNCI:'Terkunci',REVIEW:'Perlu verifikasi',KOREKSI:'Rekonsiliasi data lama',DIBUKA:'Dibuka Admin'};
+function covStatusHTML(x){
+ const hist=x.history_status==='PERLU_VERIFIKASI'?'<span class="chip orange"><i></i>Perlu verifikasi</span>'
+  :x.history_status==='KOREKSI_LOGIS'?'<span class="chip blue"><i></i>Rekonsiliasi</span>'
+  :x.status==='SUDAH'?chip('TALLY','Sudah dihitung'):x.status==='DILEWATI'?'<span class="chip orange"><i></i>Dilewati</span>':chip('BELUM','Belum dihitung');
+ const lock=x.unlocked?'<span class="chip green"><i></i>Dibuka Admin</span>':x.eligible?'<span class="chip blue"><i></i>Bisa di-SO</span>':'<span class="chip gray">🔒 Terkunci</span>';
+ return `<div class="cov-status">${hist}${lock}</div>`;
+}
+function covBulkHTML(){
+ const c=state.cov,cnt=covSelectedCount(),total=Number(c.data?.total_filtered||0),all=c.selectMode==='FILTER';
+ if(!isAdmin()||!cnt)return '';
+ return `<div class="cov-picked"><b>${n(cnt)} item dipilih</b>${!all&&total>cnt?btn(`Pilih semua ${n(total)} hasil`,'cov-pick-all','ghost'):''}
+  ${btn('Buka Kunci','cov-unlock-selected','primary')}${btn('Cabut Izin','cov-lock-selected','outline')}${btn('Batal pilih','cov-selection-clear','ghost')}</div>`;
+}
+function covPaintBulk(){
+ const c=state.cov,b=$('#covBulk');if(b)b.innerHTML=covBulkHTML();
+ const items=c.data?.items||[],all=$('[data-change="cov-pick-page"]');
+ if(all)all.checked=c.selectMode==='FILTER'||(items.length>0&&items.every(x=>c.sel.has(x.sku)));
+ $$('[data-change="cov-pick"]').forEach(i=>{i.checked=c.selectMode==='FILTER'||c.sel.has(i.value)});
+}
+// Penjelasan bila tabel kosong: inventory belum ada, atau ada inventory tetapi server mengembalikan 0 item.
+async function covEmptyHTML(){
+ const c=state.cov,inv=covInvCount(c.store),name=escapeHTML(labelStore(c.store)||c.store);
+ if(inv===0){
+  const has=state.dashboard.filter(s=>Number(s.inventory_count)>0);
+  return `<div class="card cov-empty"><h3>Inventory ${name} masih kosong</h3><p>Cakupan Item diambil dari inventory aktif toko. Upload file inventory dulu, lalu daftarnya akan muncul di sini.</p>
+   ${btn('Buka Upload Inventory','cov-go-upload','primary')}
+   ${has.length&&state.me.role!=='store'?`<p class="small muted">Toko yang sudah punya inventory:</p><div class="row">${has.map(s=>btn(`${escapeHTML(s.name)} (${n(s.inventory_count)})`,'cov-go-store','outline sm',{store:s.code})).join('')}</div>`:''}</div>`;
+ }
+ let list=null;try{list=await rpc('inventory_list',{p_store:c.store,p_offset:0,p_limit:50,p_search:c.search})}catch(e){}
+ const items=list?.items||[];
+ return `<div class="card cov-empty"><h3>Status cakupan ${name} tidak terbaca</h3><p>${inv?`Toko ini punya <b>${n(inv)}</b> item inventory, tetapi`:'Fungsi'} cakupan di database mengembalikan 0 item. Data inventory dan riwayat SO tidak diubah oleh halaman ini. Minta Admin menjalankan <b>DIAGNOSA_056_CAKUPAN.sql</b> untuk melihat penyebabnya.</p></div>
+  ${items.length?`<div class="card"><h3>Inventory toko (tanpa status cakupan)</h3><p class="small muted">${n(items.length)} dari ${n(list.total)} item ditampilkan.</p><div class="tablewrap"><table><thead><tr><th>Item &amp; Warna</th><th class="num">Stok sistem</th></tr></thead><tbody>${items.map(x=>`<tr><td class="nm">${nameBadge(x.name,x.category)}</td><td class="num">${state.me.role==='store'?'—':n(x.ending)}</td></tr>`).join('')}</tbody></table></div></div>`:''}`;
+}
+ACT['cov-go-upload']=async()=>{state.store=state.cov.store||state.store;state.page='upload';await render()};
+ACT['cov-go-store']=async el=>{const c=state.cov;Object.assign(c,{store:el.dataset.store,offset:0,search:'',filter:'ALL'});covClearSelection();await showCoverage()};
 async function showCoverage(){
  const c=state.cov;
  if(c.skipMode){await showSkipWizard();return;}
  if(state.me.role==='store')c.store=state.me.store_code;
- else if(!c.store)c.store=state.store||state.stores[0]?.code||'';
+ else if(!c.store||!state.stores.some(s=>s.code===c.store)){
+  // Pilihan awal: toko yang punya inventory, supaya halaman tidak terbuka dalam keadaan kosong.
+  const cand=[state.store,...state.stores.map(s=>s.code)].filter(Boolean);
+  c.store=cand.find(x=>covInvCount(x)>0)||cand[0]||'';
+ }
+ if(!c.store){$('#content').innerHTML='<div class="card empty">Akun ini belum punya toko. Minta Admin mengatur SPV Mapping di Manajemen Akses.</div>';return}
  c.sel=c.sel||new Set();c.selectMode=c.selectMode||'MANUAL';
  const d=await rpc('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search,p_offset:c.offset,p_limit:50});
  if(Number(d.version)!==48)throw Error('Jalankan SQL 046 (v48): hanya item dengan rasio terendah toko yang bisa dijadwalkan.');
  c.data=d;
- if(c.selectMode==='PAGE')c.sel=new Set((d.items||[]).map(x=>x.sku));
- const s2=d.summary||{};const pct=s2.total?Math.round(100*s2.selesai_cakupan/s2.total):0;
- const mini=(cls,l,val,sub)=>`<div class="mini ${cls}"><small>${l}</small><b>${val}</b><span>${sub}</span></div>`;
- const filters=[['ALL','Semua'],['BELUM','Belum dihitung'],['SUDAH','Sudah dihitung'],['DILEWATI','Dilewati'],['DIPILIH','Bisa dipilih'],['TERKUNCI','Terkunci'],['REVIEW','Perlu verifikasi'],['KOREKSI','Rekonsiliasi'],['DIBUKA','Dibuka Master']];
- const mode=c.selectMode;
- $('#content').innerHTML=`${isAdmin()?`<div class="card"><div class="card-head"><h3>Audit Rasio SO</h3><span class="muted small">Periksa sebelum sinkronisasi; histori arsip tidak boleh dihapus</span></div><div class="row">${btn('Cek Rasio','cov-sync-check','outline')}${btn('Sinkronkan (hanya jika aman)','cov-sync-apply','outline')}</div><div id="covSync" class="note info small">Untuk item dengan detail SO historis yang tidak lengkap, gunakan Buka Kunci Master. Rasio aslinya tetap disimpan.</div></div>`:''}
- ${canSkipStore()?`<div class="card cov-skip-entry"><div class="cov-skip-entry-text"><h3>Barang tidak ada di toko?</h3><p>Pilih nama item yang tidak tersedia fisiknya, tentukan alasan, lalu konfirmasi. Item akan masuk penyelesaian cakupan, <b>bukan</b> hasil hitung fisik.</p><small>Hanya item dengan stok sistem 0 dan tanpa SO aktif yang dapat dilewati. ${state.me.role==='store'?'Akun Store hanya dapat melewati item tokonya sendiri.':'Admin dapat memilih toko yang akan diperiksa.'}</small></div>${btn('Mulai Lewati Barang','cov-skip-open','primary')}</div>`:''}
- <div class="card filter-card"><div class="filters">
-   ${state.me.role!=='store'?`<select class="input select" data-change="cov-store">${storeOptions(c.store,false)}</select>`:`<span class="chip blue">${escapeHTML(labelStore(c.store))}</span>`}
+ const s2=d.summary||{},items=d.items||[],total=Number(s2.total)||0;
+ const pct=total?Math.round(100*(Number(s2.selesai_cakupan)||0)/total):0;
+ const cnt={ALL:s2.total,BELUM:s2.belum,SUDAH:s2.sudah,DILEWATI:s2.dilewati,DIPILIH:s2.dipilih,TERKUNCI:s2.terkunci,REVIEW:s2.review,KOREKSI:s2.koreksi,DIBUKA:s2.dibuka};
+ const tile=(v,cls)=>`<button class="cov-tile ${cls} ${c.filter===v?'on':''}" data-act="cov-filter" data-v="${v}" aria-pressed="${c.filter===v}"><small>${COV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
+ const more=['TERKUNCI','DIBUKA','REVIEW','KOREKSI'];
+ const head=`<div class="card filter-card"><div class="filters">
+   ${state.me.role!=='store'?`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`:`<span class="chip blue">${escapeHTML(labelStore(c.store))}</span>`}
    <input id="covSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(c.search)}"/>
-   ${btn('Cari','cov-find','outline')}${rstHTML('cov')}
-  </div>
-  <div class="note info">Cakupan dipisahkan antara item dihitung fisik dan item dilewati (stok sistem harus 0). Jika histori terarsip atau sudah dibersihkan, sistem menandai <b>Perlu verifikasi</b> dan tidak mereset rasio otomatis. Putaran SO mengikuti <b>rasio terendah seluruh toko</b>. Selama masih ada item 0x, item 1x tidak dapat dipilih secara normal; begitu semua item menuntaskan putaran (Counting atau Lewati sah), seluruh toko bisa memasuki putaran berikutnya. Rasio 1x, 2x, dan seterusnya tetap tersimpan. Semua menu memakai sumber kelayakan yang sama.</div></div>
- <div class="mini-row">
-   ${mini('','Total Item',n(s2.total),'Seluruh item toko')}
-   ${mini('g','Putaran Prioritas',n(s2.putaran_aktif??1)+'x','Otomatis dari rasio terendah toko')}
-   ${mini('g','Rasio dari SO',n(s2.sudah),'Termasuk SO arsip; tidak sama dengan bukti fisik tersedia')}
-   ${mini('a','Belum dihitung fisik',n(s2.belum),'Termasuk item yang dilewati')}
-   ${mini('o','Dilewati (cakupan)',n(s2.dilewati),'Barang tidak ada · bukan hasil fisik')}
-   ${mini('g','Cakupan selesai',n(s2.selesai_cakupan),pct+'% termasuk Lewati')}
-   ${mini('o','Bisa dipilih',n(s2.dipilih),'Termasuk izin Master')}
-   ${mini('g','Bisa SO ulang',n(s2.bisa_so_ulang??0),'Putaran toko berikutnya (jika semua selesai)')}
-   ${mini('r','Terkunci',n(s2.terkunci),'Ikuti rasio/riwayat')}
-   ${mini('o','Perlu Verifikasi',n(s2.review),'Data historis tidak lengkap')}
-   ${mini('a','Rasio tanpa detail fisik',n(s2.tanpa_detail_fisik),'Periksa arsip / bukti SO')}
-   ${mini('a','Rekonsiliasi Logis',n(s2.koreksi),'Detail tersedia; rasio asli tetap')}
-   ${mini('g','Dibuka Master',n(s2.dibuka),'Izin sekali pakai aktif')}
- </div>
+   ${btn('Cari','cov-find','outline')}${rstHTML('cov')}${canSkipStore()&&total?btn('Barang tidak ada? Lewati','cov-skip-open','primary'):''}
+  </div></div>`;
+ if(!total){$('#content').innerHTML=head+await covEmptyHTML();return}
+ $('#content').innerHTML=`${head}
  <div class="card">
-  <div class="seg cov-filterbar">${filters.map(([v,l])=>`<button class="${c.filter===v?'on':''}" data-act="cov-filter" data-v="${v}">${l}</button>`).join('')}</div>
-  ${isAdmin()?`<div class="row cov-bulk cov-select-row">
-   <label class="small" for="covSelectMode"><b>Mode Pilihan</b></label>
-   <select id="covSelectMode" class="input select" data-change="cov-mode">
-    <option value="MANUAL" ${mode==='MANUAL'?'selected':''}>Pilih beberapa item</option>
-    <option value="PAGE" ${mode==='PAGE'?'selected':''}>Pilih semua pada halaman (maks. 50)</option>
-    <option value="FILTER" ${mode==='FILTER'?'selected':''}>Pilih semua hasil filter (${n(d.total_filtered)})</option>
-   </select>
-   ${btn('Kosongkan pilihan','cov-selection-clear','outline')}
-   <b id="covSelCount">${n(covSelectedCount())} item ${mode==='FILTER'?'sesuai filter':'dipilih'}</b>
-   ${btn('Buka Kunci Pilihan','cov-unlock-selected','primary')}
-   ${btn('Lewati Pilihan (stok 0)','cov-skip-selected','outline')}
-   ${btn('Cabut Izin Pilihan','cov-lock-selected','outline')}
-   <span class="small muted">Pilihan hasil filter diproses di database hanya untuk toko dan filter yang sedang aktif. Konfirmasi wajib sebelum tindakan.</span>
-  </div>`:''}
-  <div class="tablewrap" style="margin-top:10px"><table class="cov-table"><thead><tr>${isAdmin()?`<th><input type="checkbox" data-change="cov-pick-page" ${mode==='FILTER'?'disabled checked':((d.items||[]).length>0&&(d.items||[]).every(x=>c.sel.has(x.sku)))?'checked':''} aria-label="Pilih semua item pada halaman"/></th>`:''}<th>Item &amp; Warna</th><th class="num">Rasio</th><th>Status Riwayat</th><th>Status Pemilihan</th>${isAdmin()?'<th>Aksi Master</th>':''}</tr></thead><tbody>
-  ${(d.items||[]).map(x=>`<tr>${isAdmin()?`<td><input type="checkbox" data-change="cov-pick" value="${escapeHTML(x.sku)}" ${(mode==='FILTER'||c.sel.has(x.sku))?'checked':''} ${mode==='FILTER'?'disabled':''} aria-label="Pilih ${escapeHTML(x.name)}"/></td>`:''}<td class="nm">${nameBadge(x.name,x.category)}</td><td class="num"><span class="ratio ${x.ratio?'r1':'r0'}">${n(x.ratio)}x</span><small class="cov-diff">${n(x.counted_ratio)}x SO · ${n(x.skipped_ratio)}x Lewati</small>${x.history_status==='KOREKSI_LOGIS'?`<small class="cov-diff">Data lama: ${n(x.stored_ratio)}x</small>`:''}</td><td>${x.history_status==='PERLU_VERIFIKASI'?'<span class="chip orange"><i></i>Perlu verifikasi</span>':x.history_status==='KOREKSI_LOGIS'?'<span class="chip blue"><i></i>Rekonsiliasi</span>':x.status==='SUDAH'?chip('TALLY','TERCATAT SO'):x.status==='DILEWATI'?'<span class="chip orange"><i></i>Dilewati (belum dihitung)</span>':chip('BELUM','BELUM SO')}</td><td>${x.unlocked?'<span class="chip green"><i></i>Dibuka Master</span>':x.eligible?'<span class="chip blue"><i></i>Bisa dipilih</span>':'<span class="chip red"><i></i>Terkunci</span>'}</td>${isAdmin()?`<td>${x.unlocked?btn('Cabut','cov-lock','outline',{sku:x.sku}):!x.eligible?btn('Buka Kunci','cov-unlock','outline',{sku:x.sku}):btn('Lewati','cov-skip','outline',{sku:x.sku})}</td>`:''}</tr>`).join('')||`<tr><td colspan="${isAdmin()?6:4}" class="empty">Tidak ada item pada filter ini.</td></tr>`}
+  <div class="cov-progress"><div><b>${pct}% cakupan selesai</b><span class="muted small">${n(s2.selesai_cakupan)} dari ${n(total)} item · putaran ${n(s2.putaran_aktif??1)}x</span></div><div class="bar"><span style="width:${pct}%"></span></div></div>
+  <div class="cov-tiles">${tile('ALL','')}${tile('BELUM','a')}${tile('SUDAH','g')}${tile('DILEWATI','o')}${tile('DIPILIH','b')}</div>
+  <div class="cov-more"><label class="small muted" for="covMore">Filter lain</label><select id="covMore" class="input select" data-change="cov-more"><option value="">Pilih…</option>${more.map(v=>`<option value="${v}" ${c.filter===v?'selected':''}>${COV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
+   <details class="cov-help"><summary>Cara baca</summary><div class="small">
+    <p><b>Rasio</b> = berapa kali item sudah di-SO atau dilewati. Item 1x baru bisa di-SO lagi setelah semua item toko selesai 1x.</p>
+    <p><b>Belum dihitung</b> termasuk item yang dilewati, karena Lewati bukan hasil hitung fisik.</p>
+    <p><b>Terkunci</b> = menunggu item lain. Admin bisa membukanya untuk satu SO tambahan.</p>
+    <p><b>Perlu verifikasi</b> = detail SO lamanya sudah tidak lengkap. Rasio tidak direset otomatis. ${n(s2.tanpa_detail_fisik)} item punya rasio tanpa detail fisik.</p></div></details></div>
+  <div id="covBulk">${covBulkHTML()}</div>
+  <div class="tablewrap"><table class="cov-table"><thead><tr>${isAdmin()?'<th><input type="checkbox" data-change="cov-pick-page" aria-label="Pilih semua item pada halaman"/></th>':''}<th>Item &amp; Warna</th><th class="num">Rasio</th><th>Status</th>${isAdmin()?'<th>Aksi</th>':''}</tr></thead><tbody>
+  ${items.map(x=>`<tr>${isAdmin()?`<td><input type="checkbox" data-change="cov-pick" value="${escapeHTML(x.sku)}" aria-label="Pilih ${escapeHTML(x.name)}"/></td>`:''}<td class="nm">${nameBadge(x.name,x.category)}</td><td class="num"><span class="ratio ${x.ratio?'r1':'r0'}">${n(x.ratio)}x</span>${Number(x.skipped_ratio)?`<small class="cov-diff">${n(x.counted_ratio)}x SO · ${n(x.skipped_ratio)}x Lewati</small>`:''}${x.history_status==='KOREKSI_LOGIS'?`<small class="cov-diff">Data lama: ${n(x.stored_ratio)}x</small>`:''}</td><td>${covStatusHTML(x)}</td>${isAdmin()?`<td>${x.unlocked?btn('Cabut Izin','cov-lock','outline',{sku:x.sku}):!x.eligible?btn('Buka Kunci','cov-unlock','outline',{sku:x.sku}):'<span class="muted">—</span>'}</td>`:''}</tr>`).join('')||`<tr><td colspan="${isAdmin()?5:3}" class="empty">Tidak ada item "${escapeHTML(COV_LABEL[c.filter]||c.filter)}"${c.search?` dengan nama "${escapeHTML(c.search)}"`:''}. ${btn('Tampilkan semua item','cov-clear','outline sm')}</td></tr>`}
   </tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?c.offset+1:0)}–${n(Math.min(c.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','cov-prev','outline')}${btn('Berikutnya →','cov-next','outline')}</div></div>
- </div>`;
+ </div>
+ ${isAdmin()?`<details class="card cov-admin"><summary><b>Alat Admin: periksa rasio SO</b></summary><p class="small muted">Membandingkan rasio dengan detail SO yang masih tersedia. Sinkronisasi ditolak bila ada detail SO lama yang sudah dibersihkan; gunakan Buka Kunci.</p><div class="row">${btn('Cek Rasio','cov-sync-check','outline')}${btn('Sinkronkan (hanya jika aman)','cov-sync-apply','outline')}</div><div id="covSync" class="small"></div></details>`:''}`;
+ covPaintBulk();
 }
 /* ---------- v44: Lewati barang sederhana untuk akun toko sendiri ---------- */
 const SKIP_REASONS=[
@@ -2419,10 +2443,14 @@ ACT['cov-find']=async()=>{const c=state.cov;c.search=$('#covSearch').value.trim(
 ACT['cov-clear']=async()=>{const c=state.cov;c.search='';c.filter='ALL';c.offset=0;covClearSelection();await showCoverage()};
 ACT['cov-prev']=async()=>{const c=state.cov;c.offset=Math.max(0,c.offset-50);await showCoverage()};
 ACT['cov-next']=async()=>{const c=state.cov;if(!c.data||c.offset+50>=c.data.total_filtered)return;c.offset+=50;await showCoverage()};
-CHG['cov-mode']=async el=>{const c=state.cov;c.sel=new Set();c.selectMode=el.value;if(c.selectMode==='PAGE')c.sel=new Set((c.data?.items||[]).map(x=>x.sku));await showCoverage()};
-CHG['cov-pick-page']=el=>{const c=state.cov;const ids=(c.data?.items||[]).map(x=>x.sku);if(c.selectMode==='FILTER')return;c.selectMode='MANUAL';ids.forEach(x=>el.checked?c.sel.add(x):c.sel.delete(x));showCoverage()};
-ACT['cov-selection-clear']=async()=>{covClearSelection();await showCoverage()};
-CHG['cov-pick']=el=>{const c=state.cov;if(c.selectMode==='FILTER')return;c.selectMode='MANUAL';el.checked?c.sel.add(el.value):c.sel.delete(el.value);const x=$('#covSelCount');if(x)x.textContent=`${n(c.sel.size)} item dipilih`;const mode=$('#covSelectMode');if(mode)mode.value='MANUAL';const all=$('[data-change="cov-pick-page"]');if(all)all.checked=(c.data?.items||[]).length>0&&(c.data.items||[]).every(x=>c.sel.has(x.sku))};
+CHG['cov-more']=async el=>{const c=state.cov;c.filter=el.value||'ALL';c.offset=0;covClearSelection();await showCoverage()};
+CHG['cov-pick-page']=el=>{const c=state.cov;if(c.selectMode==='FILTER')covClearSelection();for(const x of c.data?.items||[])el.checked?c.sel.add(x.sku):c.sel.delete(x.sku);covPaintBulk()};
+ACT['cov-pick-all']=()=>{const c=state.cov;c.sel=new Set();c.selectMode='FILTER';covPaintBulk()};
+ACT['cov-selection-clear']=()=>{covClearSelection();covPaintBulk()};
+CHG['cov-pick']=el=>{const c=state.cov;
+ // Melepas satu centang saat "semua hasil" aktif: kembali ke pilihan item pada halaman ini saja.
+ if(c.selectMode==='FILTER'){c.selectMode='MANUAL';c.sel=new Set((c.data?.items||[]).map(x=>x.sku))}
+ el.checked?c.sel.add(el.value):c.sel.delete(el.value);covPaintBulk()};
 async function covOverride(items,action,useFilter=false){
  if(!isAdmin())throw Error('Hanya Master/Admin.');
  const c=state.cov;
@@ -2505,41 +2533,6 @@ async function fetchAllPages(name,args,pick){
  }
  return out;
 }
-async function covSkip(items){
- if(!isAdmin())throw Error('Lewati hanya untuk Master/Admin.');
- const c=state.cov;
- let ignored=0;
- if(c.selectMode==='FILTER'){
-  // Semua hasil filter: ambil seluruh item filter, lalu ambil hanya yang memang bisa dilewati
-  // (stok sistem 0 dan tidak dalam SO aktif) dari daftar kandidat Lewati toko.
-  const count=Number(c.data?.total_filtered||0);
-  if(!count)return toast('Tidak ada item pada hasil filter.',true);
-  if(count>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan. Persempit filter.`);
-  toast(`Mengumpulkan ${n(count)} item hasil filter…`);
-  let filtered,candList;
-  try{
-   candList=await fetchAllPages('skip_candidates',{p_store:c.store,p_search:c.search||''},x=>x.item_key);
-   // Filter "Semua": kandidat Lewati sudah merupakan bagian dari hasil filter, tidak perlu membaca ulang cakupan.
-   filtered=c.filter==='ALL'?null:await fetchAllPages('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search},x=>x.sku);
-  }catch(e){throw Error(`Gagal mengumpulkan item hasil filter (belum ada item yang diproses): ${e.message}`)}
-  if(filtered){const cand=new Set(candList);items=filtered.filter(x=>cand.has(x));ignored=filtered.length-items.length;}
-  else{items=candList;ignored=Math.max(0,count-items.length);}
-  if(!items.length)return toast(`Tidak ada item yang bisa dilewati pada hasil filter ini (${n(count)} item diperiksa; harus stok sistem 0 dan tanpa SO aktif).`,true);
- }
- if(!items.length)return toast('Pilih item terlebih dahulu.',true);
- if(items.length>SKIP_MAX)throw Error(`Maksimal ${n(SKIP_MAX)} item per tindakan.`);
- const reason=prompt(`Alasan item tidak tersedia di toko ${labelStore(c.store)} untuk ${n(items.length)} item (minimal 8 karakter):`);
- if(reason===null)return;
- if(reason.trim().length<8)throw Error('Alasan Lewati minimal 8 karakter.');
- const parts=Math.ceil(items.length/SKIP_BATCH);
- if(!confirm(`Tandai ${n(items.length)} item sebagai DILEWATI untuk menyelesaikan rasio cakupan?${ignored?`\n(${n(ignored)} item lain pada filter diabaikan karena masih berstok / masuk SO aktif.)`:''}${parts>1?`\n\nDiproses otomatis dalam ${n(parts)} paket @${SKIP_BATCH} item.`:''}\n\nHANYA item dengan stok sistem 0 dan tidak berada dalam jadwal/SO aktif. Tidak menghitung fisik, tidak membuat selisih, BA, atau hasil Counting.`))return;
- try{const out=await skipInBatches(c.store,items,reason.trim());
-  covClearSelection();toast(`${n(out.skipped)} item dilewati. Rasio cakupan tercatat terpisah dari SO fisik.`);
- }finally{await showCoverage();}
-}
-ACT['cov-skip']=el=>covSkip([el.dataset.sku]);
-ACT['cov-skip-selected']=()=>covSkip([...state.cov.sel||[]]);
-
 
 /* ---------- Pembersihan Database (Admin) ---------- */
 const clnParams=()=>({p_audit_days:Math.max(1,Number($('#clnAudit')?.value)||365),p_upload_days:Math.max(1,Number($('#clnUpload')?.value)||30)});
@@ -2625,10 +2618,28 @@ function presCycleId(){
  if(state.page==='validation')return state.validation.data?.cycle_id||null;
  return null;
 }
+// v56: Supabase membatasi 5 pembaruan status per 30 detik per perangkat; lebih dari itu channel ditutup
+// dan daftar "user aktif" salah. Pindah halaman/SO dikirim paling cepat tiap 8 detik, pindah baris item
+// tiap 25 detik, dan status yang tidak berubah tidak dikirim. Yang terkirim selalu keadaan terakhir.
+const PRES_GAP=8000,PRES_ROW_GAP=25000;
+let presSentAt=0,presSentMain='',presSentSku='',presJoined=false,presRetry=null;
+function sendPresence(){
+ if(!presCh||!state.me||!presJoined)return;
+ const p=presPayload(),{sku,at,...main}=p;
+ presSentAt=Date.now();presSentMain=JSON.stringify(main);presSentSku=sku||'';
+ presCh.track(p).catch(()=>{});
+}
 function updatePresence(){
  if(!presCh||!state.me)return;
  clearTimeout(presTimer);
- presTimer=setTimeout(()=>{presCh.track(presPayload()).catch(()=>{})},120);
+ presTimer=setTimeout(()=>{
+  if(!presCh||!state.me||!presJoined)return;
+  const {sku,at,...main}=presPayload();
+  const mainSame=JSON.stringify(main)===presSentMain;
+  if(mainSame&&(sku||'')===presSentSku)return;
+  const wait=presSentAt+(mainSame?PRES_ROW_GAP:PRES_GAP)-Date.now();
+  if(wait<=0)sendPresence();else presTimer=setTimeout(sendPresence,wait);
+ },120);
 }
 function renderPresence(){
  if(!presCh||!state.me)return;
@@ -2657,15 +2668,30 @@ function startSync(){
  try{syncCh=sb.channel('so-sync',{config:{broadcast:{self:false}}}).on('broadcast',{event:'changed'},({payload})=>onRemoteChanged(payload)).subscribe()}
  catch(e){syncCh=null}
 }
-function stopSync(){if(syncCh){try{sb.removeChannel(syncCh)}catch(e){}syncCh=null}clearTimeout(syncTimer)}
+function stopSync(){if(syncCh){try{sb.removeChannel(syncCh)}catch(e){}syncCh=null}clearTimeout(syncTimer);syncTimer=null}
 function notifySync(kind,store){
  if(!syncCh)return;
  try{const r=syncCh.send({type:'broadcast',event:'changed',payload:{kind,store,at:Date.now()}});if(r&&r.catch)r.catch(()=>{})}catch(e){}
 }
-function onRemoteChanged(){
+// v56: kode toko dari sebuah aksi. Bila hanya ada nomor SO, dicari dari daftar yang sudah dimuat;
+// null = tidak diketahui / lebih dari satu toko, sehingga semua perangkat tetap memuat ulang.
+function syncStoreOf(args){
+ if(args.p_store)return args.p_store;
+ const ids=Array.isArray(args.p_cycles)?args.p_cycles:args.p_cycle?[args.p_cycle]:[];
+ if(!ids.length)return null;
+ const known=[...(state.sch.rows||[]),...(state.count.rows||[]),...(state.count.cycles||[]),...(state.validation.rows||[]),...(state.exp.rows||[])];
+ const codes=new Set(ids.map(id=>known.find(x=>x.id===id)?.store_code||null));
+ return codes.size===1?[...codes][0]:null;
+}
+// v56: akun Store mengabaikan perubahan toko lain, dan setiap perangkat memuat ulang pada waktu acak
+// supaya database tidak menerima permintaan semua perangkat pada saat yang sama. Aksi beruntun digabung.
+function onRemoteChanged(p){
+ const mine=state.me?.role==='store'?state.me.store_code:'';
+ if(mine&&p?.store&&p.store!==mine)return;
  invalidateReportCache();
- clearTimeout(syncTimer);
- syncTimer=setTimeout(refreshFromRemote,400);
+ if(syncTimer)return;
+ const spread=mine&&p?.store===mine?1100:5600;
+ syncTimer=setTimeout(()=>{syncTimer=null;refreshFromRemote()},400+Math.random()*spread);
 }
 async function refreshFromRemote(){
  try{await refreshDashboard()}catch(e){return}
@@ -2674,20 +2700,34 @@ async function refreshFromRemote(){
  if(typing||upRows.length)return;
  await quietRender();
 }
-function startPresence(){
+function joinPresence(){
+ presRetry=null;
  if(presCh||!state.me)return;
- presKey=`${state.me.id}-${Math.random().toString(36).slice(2,8)}`;
  try{
   const ch=sb.channel('so-presence',{config:{presence:{key:presKey}}});
-  presCh=ch;
+  presCh=ch;presJoined=false;
   ch.on('presence',{event:'sync'},()=>renderPresence())
-   .subscribe(status=>{if(status==='SUBSCRIBED')ch.track(presPayload()).catch(()=>{})});
+   .subscribe(status=>{
+    if(presCh!==ch)return;
+    if(status==='SUBSCRIBED'){presJoined=true;sendPresence()}
+    else if(status==='CLOSED'){
+     // Ditutup server: masuk lagi setelah jendela batas 30 detik lewat.
+     presCh=null;presJoined=false;clearTimeout(presRetry);presRetry=setTimeout(joinPresence,31000+Math.random()*5000);
+    }else presJoined=false;
+   });
  }catch(e){presCh=null}
+}
+function startPresence(){
+ if(presCh||presRetry||!state.me)return;
+ presKey=`${state.me.id}-${Math.random().toString(36).slice(2,8)}`;
+ joinPresence();
  document.addEventListener('focusin',updatePresence);
  document.addEventListener('focusout',updatePresence);
 }
 function stopPresence(){
- if(presCh){try{sb.removeChannel(presCh)}catch(e){}presCh=null}
+ clearTimeout(presRetry);presRetry=null;
+ const ch=presCh;presCh=null;presJoined=false;
+ if(ch){try{sb.removeChannel(ch)}catch(e){}}
  clearTimeout(presTimer);
 }
 ACT['presence-toggle']=async()=>{const p=$('#presPanel');if(!p)return;p.classList.toggle('hidden');renderPresence()};
