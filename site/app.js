@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261224-v056';
+export const APP_VERSION='20261227-v057';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -38,7 +38,7 @@ const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','s
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
-const REPORT_RPCS=new Set(['dashboard','kpi','store_analytics','accuracy_trend','rotation_dashboard']);
+const REPORT_RPCS=new Set(['badges','dashboard','kpi','store_analytics','accuracy_trend','rotation_dashboard']);
 const reportCache=new Map(), reportPending=new Map();
 let reportGeneration=0;
 function invalidateReportCache(){reportGeneration++;reportCache.clear();reportPending.clear()}
@@ -66,7 +66,7 @@ const rpc=async(name,args={})=>{busy(1);try{
 }finally{busy(-1)}};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const isoUTC=d=>d.toISOString().slice(0,10);
-state.dash.range=newRange();state.sch.range=newRange();state.exp.range=newRange();
+state.dash.range=newRange();state.sch.range=newRange();state.exp.range={...newRange(),kind:'d30'};
 const fmtDate=d=>d?new Date(d+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}):'—';
 const fmtShort=d=>new Date(d+'T00:00:00').toLocaleDateString('id-ID',{day:'numeric',month:'short'});
 const ini=s=>{const t=String(s||'?').split('@')[0].trim();const w=t.split(/\s+/).filter(Boolean);
@@ -343,7 +343,23 @@ async function render(){
  const pill=$('#sysPill');if(pill){pill.classList.toggle('off',!state.online);pill.lastChild.textContent=state.online?'System Online':'Koneksi terputus'}
  updatePresence();
 }
-async function loadBadges(){try{const k=await reportRpc('kpi',{});state.badges={schedule:k.so_scheduled+k.so_running,count:k.so_running+k.so_scheduled,validation:k.so_submitted}}catch(e){state.badges={}}}
+// v57: ambil hanya data yang dipakai (seperti DSO). Bila SQL 057 belum ada atau gagal, kembali ke cara lama.
+let v57List=true,v57Badges=true,v57Links=true;
+async function listSO({store=null,open=false,from=null,to=null}={}){
+ if(v57List){
+  try{return (await rpc('schedule_window',{p_store:store||null,p_open:open,p_from:from||null,p_to:to||null}))||[]}
+  catch(e){if(!e.code)throw e;if(g51Missing(e))v57List=false}
+ }
+ return (await rpc('schedule_list',{p_store:store||null}))||[];
+}
+async function badgeCounts(store){
+ if(v57Badges){
+  try{return await reportRpc('badges',store?{p_store:store}:{})}
+  catch(e){if(!e.code)throw e;if(g51Missing(e))v57Badges=false}
+ }
+ return reportRpc('kpi',store?{p_store:store}:{});
+}
+async function loadBadges(){try{const k=await badgeCounts('');state.badges={schedule:k.so_scheduled+k.so_running,count:k.so_running+k.so_scheduled,validation:k.so_submitted}}catch(e){state.badges={}}}
 function storeOptions(sel,all){return `${all?'<option value="">Semua Store</option>':''}${state.stores.map(s=>`<option value="${escapeHTML(s.code)}" ${s.code===sel?'selected':''}>${escapeHTML(s.name)}</option>`).join('')}`}
 async function refreshDashboard(){const res=await reportRpc('dashboard');state.dashboard=res.stores||[]}
 
@@ -595,7 +611,7 @@ ACT['dash-tab']=async el=>{state.dash.tab=el.dataset.tab;await showDashboard()};
 function resetPage(p){
  if(p==='dash'){state.dash.spv='';state.dash.store='';state.dash.type='';state.dash.bucket='week';state.dash.range=newRange()}
  else if(p==='sch'){state.sch.store='';state.sch.range=newRange()}
- else if(p==='exp'){state.exp.store='';state.exp.range=newRange();state.exp.sel=new Set()}
+ else if(p==='exp'){state.exp.store='';state.exp.range={...newRange(),kind:'d30'};state.exp.sel=new Set()}
  else if(p==='count'){Object.assign(state.count,{offset:0,search:'',filter:'ALL',team:'',listQ:''})}
  else if(p==='validation'){Object.assign(state.validation,{offset:0,search:'',filter:'VARIANCE',status:'ALL',listQ:''})}
  else if(p==='cov'){Object.assign(state.cov,{filter:'ALL',search:'',offset:0,sel:new Set(),selectMode:'MANUAL'})}
@@ -694,7 +710,7 @@ function schActions(r){
 }
 async function showSchedule(){
  const sc=state.sch;
- const [listRaw,links]=await Promise.all([rpc('schedule_list',{p_store:sc.store||null}),driveLinks(sc.store||null)]);
+ const [listRaw,sum]=await Promise.all([listSO({store:sc.store,open:true}),badgeCounts(sc.store).catch(()=>null)]);
  const rows=assignNo(listRaw);
  sc.rows=rows;
  const gIds=rows.filter(r=>r.so_type==='GRAND'&&r.status!=='APPROVED').map(r=>r.id);
@@ -704,7 +720,7 @@ async function showSchedule(){
  // v52: SO yang sudah selesai (APPROVED) tidak ditampilkan di Create Schedule agar daftar tetap pendek.
  // Riwayatnya tetap ada di Export, Ringkasan SO, dan Berita Acara.
  const show=rows.filter(r=>r.status!=='APPROVED');
- const open=show.length,doneAll=rows.length-show.length;
+ const open=show.length,doneAll=Number(sum?.so_approved??rows.length-show.length)||0;
  const groups=new Map();
  for(const r of show.slice().sort((a,b)=>(a.planned_date||'').localeCompare(b.planned_date||''))){
   if(!groups.has(r.store_code))groups.set(r.store_code,{name:r.store_name,rows:[]});
@@ -717,7 +733,7 @@ async function showSchedule(){
  <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. Hanya SO yang belum selesai yang tampil. SO yang sudah APPROVED dipindah ke Export, Ringkasan SO, dan Berita Acara.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
-   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}${driveBadge(links[r.id],r)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
   </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
@@ -1194,7 +1210,7 @@ function current(){return state.dashboard.find(x=>x.code===state.store)||null}
 const OPEN_ST=['SCHEDULED','COUNTING','RECOUNT','SUBMITTED'];
 const CYC_LAB={SCHEDULED:'Terjadwal',COUNTING:'Counting',RECOUNT:'Recount',SUBMITTED:'Validasi SPV'};
 async function countTarget(){
- const all=assignNo((await rpc('schedule_list',{p_store:state.store||null}))||[]);
+ const all=assignNo(await listSO({store:state.store,open:true}));
  const list=all.filter(r=>OPEN_ST.includes(r.status));
  state.count.cycles=list;
  let t=list.find(r=>r.id===state.count.cycle);
@@ -1237,7 +1253,7 @@ ACT['count-open']=async el=>{state.store=el.dataset.store;state.count.cycle=el.d
 async function showCountList(){
  leaveCountChannel();
  const c=state.count;
- const all=assignNo(await rpc('schedule_list',{p_store:null}));
+ const all=assignNo(await listSO({open:true}));
  c.rows=all.filter(r=>['SCHEDULED','COUNTING','RECOUNT'].includes(r.status));
  c.sel=new Set([...c.sel].filter(id=>c.rows.some(r=>r.id===id)));
  $('#content').innerHTML=`<div class="card">
@@ -1708,7 +1724,7 @@ function monthFolders(pg,rows,keyOf,inner,meta){
 async function showValidation(){
  const v=state.validation;
  if(v.open)return loadValidation();
- const all=assignNo(await rpc('schedule_list',{p_store:null}));
+ const all=assignNo(await listSO({open:true}));
  // Hanya SO yang menunggu validasi. SO APPROVED dipindah ke menu Export & Pembersihan.
  v.rows=all.filter(r=>r.status==='SUBMITTED');
  $('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
@@ -1987,8 +2003,8 @@ async function exportCombined(items,opts={}){
 const exportItem=r=>({id:r.id,no:r.no,store:r.store_name,date:r.planned_date||'',type:r.so_type});
 async function showExport(){
  const x=state.exp;
- const [raw,stats,links]=await Promise.all([rpc('schedule_list',{p_store:x.store||null}),rpc('db_stats'),driveLinks(x.store||null)]);
  const [from,to]=rangeBounds(x.range);
+ const [raw,stats,links]=await Promise.all([listSO({store:x.store,from,to}),rpc('db_stats'),driveLinks(x.store||null,from,to)]);
  const inR=r=>(!from||(r.planned_date||'')>=from)&&(!to||(r.planned_date||'')<=to);
  const rows=assignNo(raw).filter(r=>r.status==='APPROVED'&&inR(r));
  x.rows=rows;
@@ -3198,13 +3214,18 @@ window.addEventListener('online',()=>{v50LastVisible=0;onBecameVisible()});
 function startV50(){
  if(v50Started)return;v50Started=true;v50LastVisible=Date.now();
  checkVersion(true).finally(pingVersion);
+ // v57: perapian otomatis (server membatasi paling sering tiap 6 jam)
+ setTimeout(()=>{if(state.me)sb.rpc('tsi_so_auto_tick').then(()=>{},()=>{})},8000+Math.random()*20000);
  v50Timer=setInterval(v50Tick,60000);
 }
 function stopV50(){clearInterval(v50Timer);v50Timer=null;v50Started=false}
 const sql050Missing=e=>/schema cache|could not find the function|does not exist/i.test(e?.message||'');
 
 /* ---------- Link Drive di daftar SO ---------- */
-async function driveLinks(store){try{return (await rpc('drive_links',{p_store:store||null}))||{}}catch(e){return {}}}
+async function driveLinks(store,from,to){
+ if(v57Links&&(from||to)){try{return (await rpc('drive_links_window',{p_store:store||null,p_from:from||null,p_to:to||null}))||{}}catch(e){if(g51Missing(e))v57Links=false}}
+ try{return (await rpc('drive_links',{p_store:store||null}))||{}}catch(e){return {}}
+}
 const safeDriveUrl=u=>/^https:\/\/(drive|docs)\.google\.com\//.test(String(u||''))?String(u):'';
 function driveBadge(l,r){
  const u=safeDriveUrl(l?.url);if(!u)return '';
@@ -3227,7 +3248,7 @@ async function showSummary(){
   ?`<div class="card drive-card"><div class="card-head"><div><h3>☁ Detail item di Google Drive</h3><p class="muted small">${escapeHTML(d.drive_path||'')}${d.drive_rows?` · ${n(d.drive_rows)} baris`:''} · diupload ${fmtDT(d.drive_uploaded_at)}</p></div>
      <a class="btn primary" href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer">Buka detail di Drive ↗</a></div>
      ${d.archived?'<div class="note info">Detail sudah dibersihkan dari tabel aktif agar aplikasi tetap ringan. Angka di atas adalah ringkasan yang disimpan permanen; file lengkap ada di Drive.</div>':'<div class="note info">File Drive sudah terverifikasi. Detail dibersihkan otomatis pada jadwal berikutnya (tiap 1 jam), atau 3 hari setelah dikembalikan Admin.</div>'}</div>`
-  :d.archived?`<div class="note info">Detail item SO ini sudah dibersihkan secara manual (Export &amp; Pembersihan). File CSV disimpan oleh SPV/Admin saat export.</div>`
+  :d.archived?`<div class="note info">Detail item SO ini sudah dipindah dari tabel aktif dan belum punya salinan di Drive. Bila arsip Google Drive aktif, salinannya dibuat otomatis dari arsip ringkas. SO yang dibersihkan manual sebelum v55 hanya punya file CSV dari export waktu itu.</div>`
   :mgr?'':`<div class="note info">Ringkasan ini diambil langsung dari server. Detail per item dapat dilihat SPV/Admin di menu Validasi.</div>`;
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="sum-back">← Kembali</button><span class="muted small">${escapeHTML(d.store_name||labelStore(d.store_code))}</span></div>
  <div class="card"><div class="card-head"><div><h3 class="mono">${escapeHTML(d.no||'SO')}</h3><p class="muted small">${d.so_type==='PARTIAL'?'PARTIAL':'GRAND'} · ${fmtDate(d.planned_date||(d.started_at||'').slice(0,10))} · ${escapeHTML(d.store_name||'')}</p></div>
@@ -3343,11 +3364,12 @@ async function showDrive(){
  catch(e){if(sql050Missing(e))throw Error('Menu Arsip Google Drive membutuhkan SQL 050. Jalankan supabase/migrations/202612160050_sinkron_versi_drive.sql di Supabase.');throw e}
  const c=d.counts||{},adm=!!d.is_admin;
  const ar=await rpc('archive_stats').catch(()=>null);
+ const auto=await rpc('auto_status').catch(()=>null);state.online=true;
  const folderUrl=`https://drive.google.com/drive/folders/${encodeURIComponent(d.root_folder_id||'')}`;
  const stale=d.enabled&&(!d.last_run_at||Date.now()-new Date(d.last_run_at).getTime()>3*3600000);
  const WHY={MENUNGGU_BA:'Ada selisih dan BA belum dibuat. Detail dihapus setelah BA selesai, diexport & dibersihkan.',MENUNGGU_BA_DIBERSIHKAN:'BA belum diexport & dibersihkan. Detail dihapus otomatis setelahnya.',DITAHAN_ADMIN:'Detail dikembalikan Admin. Dibersihkan lagi otomatis setelah 3 hari.',ADMIN_TOKEN_TIDAK_AKTIF:'Admin pembuat token sudah tidak aktif. Buat token baru.'};
  const msg=m=>WHY[m]||String(m||'').replace(/^ARSIP_DITOLAK: /,'Ditolak aturan pembersihan: ');
- const EV={UPLOAD_TERVERIFIKASI:'green',DETAIL_DIHAPUS:'green',BELUM_DIBERSIHKAN:'orange',VERIFIKASI_GAGAL:'red',ERROR:'red',RUN:'blue',ANTRI_ULANG:'blue',DETAIL_DIKEMBALIKAN:'blue'};
+ const EV={UPLOAD_TERVERIFIKASI:'green',DETAIL_DIHAPUS:'green',BELUM_DIBERSIHKAN:'orange',VERIFIKASI_GAGAL:'red',ERROR:'red',RUN:'blue',ANTRI_ULANG:'blue',DETAIL_DIKEMBALIKAN:'blue',PERAPIAN_OTOMATIS:'green'};
  $('#content').innerHTML=`<div class="db-grid">
    <div class="db-tile"><small>SO sudah di Drive</small><b>${n(c.uploaded)}</b><span>terverifikasi jumlah baris + MD5</span></div>
    <div class="db-tile"><small>Detail sudah dihapus</small><b>${n(c.cleaned_drive)}</b><span>ringkasan tetap tampil + link Drive</span></div>
@@ -3355,6 +3377,7 @@ async function showDrive(){
    <div class="db-tile"><small>APPROVED belum diupload</small><b>${n(c.approved_not_uploaded)}</b><span>akan diproses otomatis</span></div>
  </div>
  ${ar?`<div class="note ${ar.ready?'success':'warning'}">${ar.ready?`Pembersihan otomatis setelah backup <b>aktif</b>. Tabel aktif: <b>${n(ar.active_lines)}</b> baris (${bytes(ar.lines_bytes)}). Arsip ringkas: <b>${n(ar.pack_cycles)}</b> SO, ${n(ar.pack_lines)} item (${bytes(ar.pack_bytes)}).`:`Pembersihan otomatis untuk SO berselisih <b>belum aktif</b>: ${escapeHTML(ar.patch||'jalankan SQL 055')}`}</div>`:'<div class="note warning">SQL 055 belum dijalankan. SO yang punya selisih masih menunggu BA diexport &amp; dibersihkan.</div>'}
+ ${auto?`<div class="note info"><b>Perapian otomatis</b> (detail aktif paling lama 30 hari, tetap jalan walau Drive macet): terakhir ${auto.last_run_at?fmtDT(auto.last_run_at):'belum pernah'}${auto.last_note?` · ${escapeHTML(auto.last_note)}`:''}</div>`:'<div class="note warning">SQL 057 belum dijalankan. Aplikasi masih mengambil seluruh riwayat SO.</div>'}
  <div class="card"><div class="card-head"><div><h3>Status</h3><p class="muted small">Struktur folder: <b>Tahun / Bulan / Toko</b> / file CSV per SO, contoh <span class="mono">2026 / 12 - Desember / Tigalapankaos Toraja (TPK-TRJ) / SO-P-TPK-TRJ-011226-001.csv</span></p></div>
    <div class="row">${d.enabled?chip('APPROVED','Aktif'):chip('BELUM','Nonaktif')}<a class="btn outline" href="${escapeHTML(folderUrl)}" target="_blank" rel="noopener noreferrer">Buka folder Drive ↗</a></div></div>
   <div class="drv-grid small"><div><span class="muted">Token Apps Script</span><b>${d.has_token?'Sudah dibuat'+(d.token_admin?' · '+escapeHTML(d.token_admin):''):'Belum dibuat'}</b></div>
