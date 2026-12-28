@@ -1630,3 +1630,21 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 .pt-ok{color:#047857;font-weight:700}
 .pt-owner{display:block;font-size:10.5px;font-weight:600;text-transform:none;letter-spacing:0;color:#475569;white-space:normal}
 @media(max-width:760px){.pt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pt-col{padding:8px 4px;font-size:12px}}
+
+/* v60: pilih beberapa / semua kategori + status draft hitungan */
+#builder .cat-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px;border:1px solid #fed7aa;border-radius:12px;background:#fff7ed}
+#builder .cat-bar .cp-actions{margin-left:auto}
+#builder .cat-all{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+#builder .cat-all input{width:17px;height:17px;accent-color:#f97316}
+#builder .cat-row{display:flex;align-items:center;gap:6px}
+#builder .cat-row .cat{flex:1;min-width:0}
+#builder .cat-more{flex:none;white-space:nowrap;padding:8px 4px}
+#builder .cat-used:empty{display:none}
+#builder .cat-used{color:#6d28d9}
+#builder .cat-bar :disabled{opacity:.5;cursor:wait}
+.draft-state{font-size:12px;font-weight:700}
+.draft-state.ok{color:#15803d}
+.draft-state.wait{color:#c2410c}
+#countTable tr[data-clash] input[data-dirty]{border-color:#dc2626;background:#fef2f2}
+#builder .cat-grid{max-height:min(46vh,380px)}
+@media (max-width:900px){.builder{display:flex;flex-direction:column}.builder>.bcol,.builder>.pcol{flex:none;align-self:stretch}}

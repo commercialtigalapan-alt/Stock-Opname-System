@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261228-v059';
+export const APP_VERSION='20261228-v060';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -886,7 +886,7 @@ function openBuilder(type,cycle){
  const sc=state.sch;const edit=!!cycle;
  if(g59State===false)g59State=null; // SQL 059 mungkin baru dijalankan: periksa lagi
  const b={mode:edit?'edit':'create',cycleId:cycle?.id||null,type:edit?cycle.so_type:(type||'GRAND'),store:edit?cycle.store_code:(sc.store||state.store||state.stores[0]?.code||''),
-  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
+  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),openCats:new Set(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
  if(edit){
   b.scope=scopeFromRule(cycle.scope_rule);
   b.teams=(cycle.team_map||[]).map(t=>({name:t.name,scope:scopeFromRule(t.rule)}));
@@ -923,17 +923,20 @@ function openBuilder(type,cycle){
 }
 function closeBuilder(){document.getElementById('builder')?.remove();state.builder=null}
 ACT['b-close']=()=>closeBuilder();
-ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;if(b.type==='GRAND')await g59Ready(b.store);else dropLocked(b);if(state.builder!==b)return;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
+ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;if(b.type==='GRAND')await g59Ready(b.store);else{const k=dropLocked(b);if(k)toast(`${n(k)} kategori dilepas karena semua itemnya terkunci di Partial SO.`,true)}if(state.builder!==b)return;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
 ACT['b-mode']=async el=>{const b=state.builder;if(!b)return;b.scopeMode=el.dataset.v;if(b.scopeMode==='TEAMS'&&!b.teams.length)b.teams.push({name:'POS 1',scope:newScope()});await renderScope()};
-CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';ptBuilderLoad(b).catch(ex=>toast(ex.message,true));await renderScope()};
+CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.openCats=new Set();b.catList=null;b.previewResult=null;b.saveError='';ptBuilderLoad(b).catch(ex=>toast(ex.message,true));await renderScope()};
 CHG['b-field']=()=>schedulePreview();
 
 // v59: pindah dari Grand ke Partial -> buang warna yang terkunci putaran dari pilihan
 function dropLocked(b){
+ let dropped=0;
  for(const s of [b.scope,...b.teams.map(t=>t.scope)])for(const [cat,set] of s.cats){
   if(!set||!b.stats.has(cat)||b.statsErrors?.has(cat))continue;
-  const ok=new Set(eligibleColors(b,cat));s.cats.set(cat,new Set([...set].filter(c=>ok.has(c))));
+  const ok=new Set(eligibleColors(b,cat));const keep=new Set([...set].filter(c=>ok.has(c)));
+  if(keep.size)s.cats.set(cat,keep);else{s.cats.delete(cat);dropped++}
  }
+ return dropped;
 }
 async function ensureStats(b,cats){
  const need=cats.filter(c=>!b.stats.has(c)||b.statsErrors?.has(c));
@@ -960,8 +963,10 @@ async function ensureStats(b,cats){
 function eligibleColors(b,cat){
  return (b.stats.get(cat)||[]).filter(x=>pickable(b,x)>0).map(x=>x.color);
 }
+// v60: null = semua warna kategori itu. Dipertahankan selama rincian warnanya belum dibuka.
 function materialize(b,scope,cat){
  const set=scope.cats.get(cat);
+ if(!b.stats.has(cat)||b.statsErrors?.has(cat))return set;
  if(set===null||set===undefined){scope.cats.set(cat,new Set(eligibleColors(b,cat)));return scope.cats.get(cat)}
  return set;
 }
@@ -988,13 +993,62 @@ function colorPanelHTML(owner,cat,set,list){
    return `<label class="crow ${checked?'on':''} ${dk?'dk':''} ${canSelect?'':'crow-locked'}" style="${style}"><span class="crow-top"><input type="checkbox" data-change="b-color" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}" value="${escapeHTML(x.color)}" ${checked?'checked':''} ${canSelect?'':'disabled'} /><span class="cname">${escapeHTML(x.color)}</span></span><span class="crow-bot"><small>${free?`${n(total)} item`:`${n(elig)} bisa di-SO`}${locked>0?` · ${n(locked)} terkunci`:''}</small><em>${n(x.belum_count??0)} belum hitung fisik · ${n(x.sudah_count??0)} pernah SO${Number(x.skipped_count??0)>0?` · ${n(x.skipped_count)} dilewati`:''}</em>${note}</span></label>`
  }).join('')}</div></div>`;
 }
+const catCount=(b,cat)=>Number(b.catList?.find(c=>c.category===cat)?.count||0);
+// Item tanpa kategori tidak dikenal aturan kategori di server; hanya ikut lewat mode Otomatis / item manual.
+const namedCats=b=>b.catList.map(c=>c.category).filter(c=>String(c||'').trim());
+const catOpen=(b,owner,cat)=>b.openCats.has(ownerKey(owner,cat));
 function catBlockHTML(b,owner,cat,scope){
- const on=scope.cats.has(cat);const set=scope.cats.get(cat);const list=b.stats.get(cat);
- let sub;
- if(!on)sub=n(b.catList?.find(c=>c.category===cat)?.count||0)+' item';
- else if(!list)sub='memuat…';
- else sub=n(set?set.size:0)+' dari '+n(list.length)+' warna';
- return `<div class="cat-block ${on?'open':''}" data-blk="${escapeHTML(ownerKey(owner,cat))}"><label class="cat ${on?'on':''}"><input type="checkbox" data-change="b-cat" data-owner="${escapeHTML(owner)}" value="${escapeHTML(cat)}" ${on?'checked':''}/><span><b>${escapeHTML(cat||'(Tanpa category)')}</b><small>${sub}</small></span></label>${on?colorPanelHTML(owner,cat,set,list):''}</div>`;
+ const on=scope.cats.has(cat),open=catOpen(b,owner,cat);const set=scope.cats.get(cat);const list=b.stats.get(cat);
+ let sub=n(catCount(b,cat))+' item';
+ if(on&&!set)sub+=' · semua warna';
+ else if(on)sub=list?n(set.size)+' dari '+n(list.length)+' warna':'memuat…';
+ return `<div class="cat-block ${on?'on':''} ${open?'open':''}" data-blk="${escapeHTML(ownerKey(owner,cat))}"><div class="cat-row"><label class="cat ${on?'on':''}"><input type="checkbox" data-change="b-cat" data-owner="${escapeHTML(owner)}" value="${escapeHTML(cat)}" ${on?'checked':''} ${String(cat||'').trim()?'':'disabled'}/><span><b>${escapeHTML(cat||'(Tanpa kategori)')}</b><small>${sub}</small><small class="cat-used">${escapeHTML(catUsedText(b,owner,cat))}</small></span></label><button type="button" class="link-btn cat-more" data-act="b-cat-open" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}" aria-expanded="${open}">${open?'Tutup ▴':'Warna ▾'}</button></div>${open?colorPanelHTML(owner,cat,set,list):''}</div>`;
+}
+// Per tim: item masuk ke tim pertama yang cocok, jadi tandai kategori yang juga dipilih tim lain.
+function catUsedText(b,owner,cat){
+ if(owner==='main')return '';
+ const by=b.teams.filter((t,i)=>String(i)!==owner&&t.scope.cats.has(cat)).map(t=>t.name||'Tim');
+ return by.length?'dipilih juga: '+by.join(', '):'';
+}
+// v60: pilih semua / beberapa kategori sekaligus, untuk Category & Warna dan tiap tim/POS.
+function catBarHTML(b,owner){
+ if(!b.catList?.length)return '';
+ const o=escapeHTML(owner);
+ return `<div class="cat-bar" data-bar="${o}"><label class="cat-all"><input type="checkbox" data-change="b-cat-all" data-owner="${o}"/><b>Pilih semua kategori</b></label><span class="small muted cat-n"></span><span class="cp-actions">${owner!=='main'&&b.teams.length>1?`<button type="button" class="link-btn" data-act="b-cat-rest" data-owner="${o}">Pilih sisa tim lain</button>`:''}<button type="button" class="link-btn muted-link" data-act="b-cat-clear" data-owner="${o}">Kosongkan</button></span></div>`;
+}
+function paintCatBars(){
+ const b=state.builder;if(!b?.catList)return;
+ for(const el of $$('#builder [data-bar]')){
+  const sc=ownerScope(b,el.dataset.bar);if(!sc)continue;
+  const list=namedCats(b),k=list.filter(c=>sc.cats.has(c)).length,all=list.length,box=el.querySelector('input');
+  box.checked=k===all;box.indeterminate=k>0&&k<all;
+  el.querySelector('.cat-n').textContent=`${n(k)} dari ${n(all)} dipilih`;
+ }
+ for(const el of $$('#builder [data-blk]')){
+  const [owner,...c]=el.dataset.blk.split('|');el.querySelector('.cat-used').textContent=catUsedText(b,owner,c.join('|'));
+ }
+}
+// Tambahkan kategori ke pilihan. Pilihan warna yang sudah ada tidak diubah.
+// Grand: tidak perlu membaca warna. Partial: warna dibaca supaya kategori yang seluruhnya terkunci dilewati.
+async function pickCats(b,scope,cats){
+ const add=cats.filter(c=>!scope.cats.has(c)),store=b.store,free=grandFree(b);
+ if(!free)await ensureStats(b,add);
+ if(state.builder!==b||b.store!==store||grandFree(b)!==free)return null;
+ const locked=[];
+ for(const c of add){
+  if(free||b.statsErrors?.has(c)){scope.cats.set(c,null);continue}
+  const ok=eligibleColors(b,c);
+  if(ok.length)scope.cats.set(c,new Set(ok));else locked.push(c);
+ }
+ return locked;
+}
+async function pickMany(owner,cats){
+ const b=state.builder,scope=b&&ownerScope(b,owner);if(!scope)return;
+ $$('#builder .cat-bar input,#builder .cat-bar button').forEach(x=>x.disabled=true);
+ const el=$$('#builder [data-bar]').find(x=>x.dataset.bar===owner)?.querySelector('.cat-n');if(el&&!grandFree(b))el.textContent='Memeriksa kategori…';
+ let locked;
+ try{locked=await pickCats(b,scope,cats)}finally{if(state.builder===b)await renderScope()}
+ if(locked?.length)toast(`${n(locked.length)} kategori dilewati karena semua itemnya masih terkunci: ${locked.slice(0,5).join(', ')}${locked.length>5?', …':''}.`,true);
 }
 function catBlocksHTML(b,owner,scope){
  if(!b.catList)return '<div class="empty small">Memuat category…</div>';
@@ -1005,6 +1059,7 @@ function teamCardsHTML(b){
  if(!b.teams.length)return '<div class="empty small">Belum ada tim/POS. Tambahkan tim, lalu pilih category dan warna untuk tiap tim.</div>';
  return b.teams.map((t,i)=>`<div class="team-card">
    <div class="team-head"><span class="team-no">${i+1}</span><input class="input" value="${escapeHTML(t.name)}" maxlength="60" data-change="b-team-name" data-idx="${i}" placeholder="Nama tim / POS"/><button class="btn danger" data-act="b-team-del" data-idx="${i}">Hapus</button></div>
+   ${catBarHTML(b,String(i))}
    <div class="cat-grid">${catBlocksHTML(b,String(i),t.scope)}</div>
    <div class="small muted team-count" id="tc${i}">Belum dihitung</div>
  </div>`).join('');
@@ -1024,13 +1079,13 @@ function redrawBlock(owner,cat){
  if(!el){renderScope();return}
  const tmp=document.createElement('div');tmp.innerHTML=catBlockHTML(b,owner,cat,scope);
  el.replaceWith(tmp.firstElementChild);
- updateCatSummary();schedulePreview();
+ paintCatBars();updateCatSummary();schedulePreview();
 }
 function updateCatSummary(){
  const b=state.builder;if(!b)return;
  const el=$('#catSum');if(!el)return;
- const cats=b.scope.cats.size;const sel=[...b.scope.cats.values()].reduce((a,s)=>a+(s?s.size:0),0);
- el.textContent=`${n(cats)} category dipilih · ${n(sel)} warna · ${n(b.scope.skus.size)} Item manual`;
+ const part=[...b.scope.cats].filter(([c,s])=>s&&s.size<(b.stats.get(c)||[]).length).length;
+ el.textContent=`${n(b.scope.cats.size)} kategori dipilih${part?` (${n(part)} hanya sebagian warna)`:''} · ${n(b.scope.skus.size)} item manual`;
 }
 async function renderScope(){
  if(state.builder)fillApprover(state.builder).catch(()=>{});
@@ -1043,10 +1098,12 @@ async function renderScope(){
  if(state.builder!==b)return;
  const free=grandFree(b);
  const allScopes=[b.scope,...b.teams.map(t=>t.scope)];
- const cats=new Set(allScopes.flatMap(s=>[...s.cats.keys()]));
+ // Grand: warna hanya dibaca untuk kategori yang dibuka atau yang dipilih sebagian warnanya.
+ const cats=new Set([...b.openCats].map(k=>k.slice(k.indexOf('|')+1)));
+ allScopes.forEach(s=>s.cats.forEach((set,c)=>{if(!free||set)cats.add(c)}));
  await ensureStats(b,[...cats]);
  if(state.builder!==b)return;
- allScopes.forEach(s=>{for(const c of s.cats.keys())if(s.cats.get(c)===null)materialize(b,s,c)});
+ allScopes.forEach((s,i)=>{for(const c of [...s.cats.keys()])if(s.cats.get(c)===null&&(!free||catOpen(b,i?String(i-1):'main',c))&&materialize(b,s,c)?.size===0)s.cats.delete(c)});
  const modeSeg=`<div class="field"><span>Cara SO *</span><div class="seg">${modes.map(([v,l])=>`<button class="${b.scopeMode===v?'on':''}" data-act="b-mode" data-v="${v}">${l}</button>`).join('')}</div></div>`;
  let body='';
  if(b.scopeMode==='ALL'){
@@ -1054,10 +1111,10 @@ async function renderScope(){
   else body=`<div class="scope-box"><b>Otomatis: hanya item yang masih wajib SO pada putaran toko</b><p class="small muted">Item yang rasionya sudah lebih tinggi tidak dimasukkan ke jadwal selama masih ada item tertinggal di toko. Jika seluruh item telah menyelesaikan putaran, putaran berikutnya tersedia otomatis. Untuk memilih sebagian, buka Category &amp; Warna atau Bagi per Tim/POS.</p><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
  }else if(b.scopeMode==='SCOPE'){
   body=`<div class="scope-box">
-    <div class="scope-head"><b>Category & Warna</b>
-     <span class="cp-actions"><button class="link-btn" data-act="b-cat-all">${free?'Pilih semua category':'Pilih otomatis yang belum SO'}</button><button class="link-btn muted-link" data-act="b-cat-clear">Kosongkan semua</button></span></div>
-    <p class="small muted">Centang category, lalu pilih warna satu per satu. Gunakan "Kosongkan" untuk mulai dari nol. Warna dengan item terbanyak tampil paling atas. ${free?'Grand SO: semua item bisa dipilih, termasuk yang sudah pernah SO.':'Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.'}</p>
+    <div class="scope-head"><b>Category & Warna</b></div>
+    <p class="small muted">Centang satu, beberapa, atau semua kategori. Semua warnanya langsung ikut; klik "Warna" bila hanya sebagian warna yang di-SO. ${free?'Grand SO: semua item bisa dipilih, termasuk yang sudah pernah SO.':'Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.'}</p>
     <div class="small" id="catSum"></div>
+    ${catBarHTML(b,'main')}
     <div class="cat-grid">${catBlocksHTML(b,'main',b.scope)}</div>
     <div class="scope-head"><b>Item manual (opsional)</b></div>
     <div class="sku-cloud" id="bSkuChips"></div>
@@ -1077,30 +1134,51 @@ async function renderScope(){
  box.innerHTML=modeSeg+body;
  scrollRestore(snap);
  if(b.scopeMode==='SCOPE'){drawSkuChips();updateCatSummary()}
+ paintCatBars();
  ptDraw('b');
  updatePreview();
 }
 CHG['b-cat']=async el=>{
  const b=state.builder;const owner=el.dataset.owner,cat=el.value;const scope=b&&ownerScope(b,owner);if(!scope)return;
- if(el.checked){await ensureStats(b,[cat]);scope.cats.set(cat,new Set(eligibleColors(b,cat)))}
- else scope.cats.delete(cat);
+ if(el.checked){
+  const locked=await pickCats(b,scope,[cat]);if(!locked)return;
+  if(locked.length){b.openCats.add(ownerKey(owner,cat));toast(`Semua item ${cat} masih terkunci di putaran ini, jadi belum bisa dipilih.`,true)}
+  else if(catOpen(b,owner,cat))materialize(b,scope,cat);
+ }else scope.cats.delete(cat);
  redrawBlock(owner,cat);
 };
-ACT['b-cat-all']=async()=>{
- const b=state.builder;if(!b||!b.catList)return;
- const snap=scrollSnap($('#bScope'));
- await ensureStats(b,b.catList.map(c=>c.category));
- b.scope.cats=new Map(b.catList.map(c=>[c.category,new Set(eligibleColors(b,c.category))]));
- await renderScope();scrollRestore(snap);
+ACT['b-cat-open']=async el=>{
+ const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const scope=b&&ownerScope(b,owner);if(!scope)return;
+ const key=ownerKey(owner,cat);
+ if(b.openCats.has(key)){b.openCats.delete(key);redrawBlock(owner,cat);return}
+ b.openCats.add(key);redrawBlock(owner,cat);
+ await ensureStats(b,[cat]);
+ if(state.builder!==b||ownerScope(b,owner)!==scope)return;
+ if(scope.cats.has(cat))materialize(b,scope,cat);
+ redrawBlock(owner,cat);
 };
-ACT['b-cat-clear']=async()=>{const b=state.builder;if(!b)return;b.scope.cats=new Map();await renderScope()};
-ACT['b-color-retry']=async el=>{const b=state.builder;const cat=el.dataset.cat;if(!b)return;b.stats.delete(cat);b.statsErrors?.delete(cat);await ensureStats(b,[cat]);if(state.builder===b)redrawBlock(el.dataset.owner,cat)};
-ACT['b-color-all']=async el=>{const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;s.cats.set(cat,new Set(eligibleColors(b,cat)));redrawBlock(owner,cat)};
-ACT['b-color-clear']=async el=>{const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;s.cats.set(cat,new Set());redrawBlock(owner,cat)};
+CHG['b-cat-all']=async el=>{
+ const b=state.builder,scope=b&&ownerScope(b,el.dataset.owner);if(!scope||!b.catList)return;
+ if(el.checked)await pickMany(el.dataset.owner,namedCats(b));
+ else{scope.cats=new Map();await renderScope()}
+};
+ACT['b-cat-rest']=async el=>{
+ const b=state.builder,owner=el.dataset.owner;if(!b?.catList)return;
+ const used=new Set(b.teams.flatMap((t,i)=>String(i)===owner?[]:[...t.scope.cats.keys()]));
+ const rest=namedCats(b).filter(c=>!used.has(c));
+ if(!rest.length)return toast('Semua kategori sudah dipilih tim lain.',true);
+ await pickMany(owner,rest);
+};
+ACT['b-cat-clear']=async el=>{const b=state.builder,scope=b&&ownerScope(b,el.dataset.owner);if(!scope)return;scope.cats=new Map();await renderScope()};
+ACT['b-color-retry']=async el=>{const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;b.stats.delete(cat);b.statsErrors?.delete(cat);await ensureStats(b,[cat]);if(state.builder!==b)return;if(s.cats.get(cat)===null)materialize(b,s,cat);redrawBlock(owner,cat)};
+ACT['b-color-all']=async el=>{const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;const ok=eligibleColors(b,cat);if(ok.length)s.cats.set(cat,new Set(ok));redrawBlock(owner,cat)};
+ACT['b-color-clear']=async el=>{const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;s.cats.delete(cat);redrawBlock(owner,cat)};
 CHG['b-color']=async el=>{
  const b=state.builder;const owner=el.dataset.owner,cat=el.dataset.cat;const s=b&&ownerScope(b,owner);if(!s)return;
- const set=materialize(b,s,cat);
+ if(!s.cats.has(cat))s.cats.set(cat,new Set()); // memilih warna langsung = kategori ikut terpilih
+ const set=materialize(b,s,cat);if(!set)return;
  if(el.checked){if(!eligibleColors(b,cat).includes(el.value)){el.checked=false;toast('Warna belum bisa di-SO. Gunakan Buka Kunci Master jika memang perlu.',true);return}set.add(el.value)}else set.delete(el.value);
+ if(!set.size)s.cats.delete(cat);
  redrawBlock(owner,cat);
 };
 CHG['b-sku']=el=>{const b=state.builder;if(!b)return;el.checked?b.scope.skus.add(el.value):b.scope.skus.delete(el.value);drawSkuChips();updateCatSummary();schedulePreview()};
@@ -1115,7 +1193,7 @@ CHG['b-search']=async el=>{
 };
 CHG['b-team-name']=el=>{const b=state.builder;const t=b&&b.teams[Number(el.dataset.idx)];if(!t)return;t.name=el.value;schedulePreview()};
 ACT['b-team-add']=async()=>{const b=state.builder;if(!b)return;b.teams.push({name:'POS '+(b.teams.length+1),scope:newScope()});await renderScope()};
-ACT['b-team-del']=async el=>{const b=state.builder;if(!b)return;b.teams.splice(Number(el.dataset.idx),1);await renderScope()};
+ACT['b-team-del']=async el=>{const b=state.builder;if(!b)return;b.teams.splice(Number(el.dataset.idx),1);b.openCats=new Set([...b.openCats].filter(k=>k.startsWith('main|')));await renderScope()};
 ACT['b-mode-set']=async()=>{};
 
 function schedulePreview(){const b=state.builder;if(!b)return;clearTimeout(b.timer);b.timer=setTimeout(updatePreview,250)}
@@ -1150,7 +1228,7 @@ async function updatePreview(){
    ${gAll?grandPreviewHTML(b.grand):''}${b.type==='GRAND'&&!gAll&&b.scopeMode!=='ALL'?'<div class="note info small">Grand SO: saat Proses semua item yang cocok dengan pilihan ini dimasukkan, tidak dibatasi putaran atau Partial SO.</div>':''}
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
    ${err?`<div class="note warning">${escapeHTML(err)}</div>`:''}
-   ${!err&&Number(info.count)===0?grandFree(b)?'<div class="note warning">Belum ada item yang dipilih. Centang category, lalu warnanya.</div>':'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
+   ${!err&&Number(info.count)===0?grandFree(b)?'<div class="note warning">Belum ada item yang dipilih. Centang minimal satu kategori.</div>':'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
    ${info.sample?.length?`<div class="sku-cloud">${info.sample.map(s=>`<span class="sku-chip mono">${escapeHTML(s)}</span>`).join('')}${info.count>info.sample.length?`<span class="small muted">+${n(info.count-info.sample.length)} lainnya</span>`:''}</div>`:''}
    ${gAll||grandFree(b)?'':`<div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>`}
    <div class="note info small">Stok sistem diambil saat SO dimulai (Proses). Jika inventory di-upload ulang, system ikut diperbarui sampai SO di-SUBMIT. Setelah SUBMIT, system dikunci dan hanya bisa diubah SPV/Admin di menu Validasi.</div>
@@ -1166,7 +1244,7 @@ ACT['b-save']=async()=>{
   for(const [cat,set] of sc.cats){
    const list=b.stats.get(cat)||[];
    if(b.statsErrors?.has(cat))throw Error(`Data category ${cat} gagal dimuat. Tutup dan buka ulang category.`);
-   if(list.length&&(!set||set.size===0))throw Error(`Category ${cat} belum punya warna yang dipilih. Pilih minimal satu warna atau hapus category.`);
+   if(set&&set.size===0)throw Error(`Category ${cat} belum punya warna yang dipilih. Pilih minimal satu warna atau hapus category.`);
    const ok=new Set(eligibleColors(b,cat));
    if(set&&[...set].some(color=>!ok.has(color)))throw Error(`Category ${cat} masih memuat warna terkunci. Perbarui pilihan sebelum menyimpan.`);
   }
@@ -1370,7 +1448,7 @@ async function loadCount(cid){
  const posSel=locked?'':edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
  $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit)}<div class="card">
-  <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?btn('Submit Counting','count-submit','dark'):''}</div>
+  <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
   <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>${grand?'Alasan / Keterangan':'Alasan (wajib jika selisih)'}</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?q.offset+1:0)}–${n(Math.min(q.offset+50,data.total_filtered))} dari ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','count-prev','outline')}${btn('Berikutnya →','count-next','outline')}</div></div>
@@ -1378,7 +1456,7 @@ async function loadCount(cid){
  </div>`;
  const slot=$('#upSlot');
  if(slot){if(keepUp)slot.replaceWith(keepUp);else slot.outerHTML=uploadPanelHTML(s)}
- if(edit)restoreCountDraft(data.cycle_id);
+ if(edit){restoreCountDraft(data.cycle_id);paintDraft();setTimeout(()=>syncDrafts(),0)}
  renderPresence();
  decorateCountRepeat(data);
  decorateCountAuto(data);
@@ -1422,6 +1500,11 @@ CHG['count-pos']=async el=>{
 function readCountDraft(cid){try{return JSON.parse(localStorage.getItem('tsiSO_draft_'+cid)||'{}')}catch(e){return{}}}
 function writeCountDraft(cid,d){try{localStorage.setItem('tsiSO_draft_'+cid,JSON.stringify(d))}catch(e){}}
 function clearCountDraft(cid,skus){try{const d=readCountDraft(cid);(skus||[]).forEach(k=>delete d[k]);localStorage.setItem('tsiSO_draft_'+cid,JSON.stringify(d))}catch(e){}}
+// v60: `_b` = angka server saat kolom mulai diketik, dipakai untuk mengenali angka yang sudah diubah perangkat lain.
+const draftKeys=row=>COUNT_FIELDS.filter(k=>k in row);
+function draftDrop(row,k){delete row[k];if(row._b)delete row._b[k]}
+function draftPut(dr,sku,row){if(draftKeys(row).length)dr[sku]=row;else delete dr[sku]}
+const draftPending=cid=>Object.values(readCountDraft(cid)).filter(row=>row&&draftKeys(row).length).length;
 function sumRow(tr){const vals=POS.map(([k])=>tr.querySelector(`[data-pos="${k}"]`).value);return vals.every(v=>v!=='')?vals.reduce((a,v)=>a+Number(v),0):null}
 const fieldKey=inp=>inp.dataset.pos||(inp.classList.contains('noteval')?'reason':'');
 const fieldOf=(tr,k)=>k==='reason'?tr.querySelector('.noteval'):tr.querySelector(`[data-pos="${k}"]`);
@@ -1431,14 +1514,16 @@ function restoreCountDraft(cid){
  const dr=readCountDraft(cid);
  $$('#countTable tr[data-sku]').forEach(tr=>{const d=dr[tr.dataset.sku];if(!d)return;
   for(const k of COUNT_FIELDS){if(!(k in d))continue;const inp=fieldOf(tr,k);if(!inp||inp.disabled)continue;
-   if(d[k]!==inp.value){inp.value=d[k]??'';inp.dataset.dirty='1'}}
+   if(d[k]!==inp.value){
+    if(inp.value!==''&&inp.value!==d._b?.[k]){tr.dataset.clash='1';tr.title=`Tersimpan di server: ${inp.value}. Angka perangkat ini belum dikirim karena berbeda.`}
+    inp.value=d[k]??'';inp.dataset.dirty='1'}}
   const t=sumRow(tr);tr.querySelector('.total').textContent=t===null?'—':n(t);
  });
 }
 function countDraftSync(tr,inp){
  const d=state.count.data;if(!tr||!d||!(d.status==='COUNTING'||d.status==='RECOUNT'))return;
  const k=inp&&fieldKey(inp);
- if(k){inp.dataset.dirty='1';const dr=readCountDraft(d.cycle_id);const row=dr[tr.dataset.sku]||{};row[k]=inp.value;dr[tr.dataset.sku]=row;writeCountDraft(d.cycle_id,dr)}
+ if(k){delete tr.dataset.clash;tr.removeAttribute('title');const dr=readCountDraft(d.cycle_id);const row=dr[tr.dataset.sku]||{};if(!(k in row))(row._b??={})[k]=inp.dataset.srv??inp.defaultValue;inp.dataset.dirty='1';row[k]=inp.value;dr[tr.dataset.sku]=row;writeCountDraft(d.cycle_id,dr);paintDraft()}
  const t=sumRow(tr);tr.querySelector('.total').textContent=t===null?'—':n(t);
 }
 document.addEventListener('input',e=>{const tr=e.target.closest?.('#countTable tr[data-sku]');if(tr)countDraftSync(tr,e.target)});
@@ -1456,8 +1541,9 @@ function paintRow(tr,status,total,reason){
 // Tulis nilai server ke kolom yang tidak sedang diketik dan tidak punya ketikan yang belum tersimpan.
 function applyServerRow(tr,p){
  for(const k of COUNT_FIELDS){
-  const inp=fieldOf(tr,k);if(!inp||inp.dataset.dirty||document.activeElement===inp)continue;
-  const v=k==='reason'?(p.reason||''):(p[k]??'');
+  const inp=fieldOf(tr,k);if(!inp)continue;
+  const v=k==='reason'?(p.reason||''):(p[k]??'');inp.dataset.srv=String(v);
+  if(inp.dataset.dirty||document.activeElement===inp)continue;
   if(inp.value!==String(v))inp.value=String(v);
  }
  paintRow(tr,p.status,p.total,p.reason);
@@ -1484,8 +1570,8 @@ async function saveRow(tr){
     :await rpc('save_pos',{p_cycle:d.cycle_id,p_row:payload,p_fill_zero:fill});
    // Lepas tanda "belum tersimpan" untuk kolom yang tidak diubah lagi selama request berjalan.
    const dr=readCountDraft(d.cycle_id),row=dr[sku]||{};
-   for(const k of Object.keys(sent)){const inp=fieldOf(tr,k);if(inp&&inp.value===sent[k]){delete inp.dataset.dirty;delete row[k]}}
-   if(Object.keys(row).length)dr[sku]=row;else delete dr[sku];writeCountDraft(d.cycle_id,dr);
+   for(const k of Object.keys(sent)){const inp=fieldOf(tr,k);if(inp&&inp.value===sent[k]){delete inp.dataset.dirty;draftDrop(row,k)}}
+   draftPut(dr,sku,row);writeCountDraft(d.cycle_id,dr);
    applyServerRow(tr,st);
    broadcastRow(st);
    if(locked&&st.rev!==state.count.pt?.rev)ptStale=true;
@@ -1576,10 +1662,87 @@ function broadcastRow(p){
 // Simpan per baris berurutan: respons server tidak saling mendahului, total tidak tertinggal.
 let saveQ=Promise.resolve();
 const saveRowQ=tr=>{const job=saveQ.then(()=>saveRow(tr));saveQ=job.catch(()=>{});return job};
-CHG['count-row']=async el=>{const tr=el.closest('tr[data-sku]');if(tr)await saveRowQ(tr)};
+CHG['count-row']=async el=>{const tr=el.closest('tr[data-sku]');if(!tr)return;
+ try{await saveRowQ(tr)}
+ catch(ex){if(ex.code||!/fetch|network|load failed/i.test(ex.message||''))throw ex;toast('Internet terputus. Angka aman di perangkat ini dan dikirim otomatis saat tersambung lagi.',true)}
+ finally{paintDraft()}};
+/* ---------- v60: draft hitungan dikirim otomatis ----------
+   Setiap ketikan langsung tersimpan di perangkat. Bila pengiriman gagal (internet putus, pindah halaman,
+   aplikasi tertutup), sisanya dikirim ulang sendiri: saat halaman Counting dibuka, saat online lagi,
+   tiap 15 detik, saat aplikasi disembunyikan, dan sebelum Submit. */
+const countEditable=d=>!!d&&(d.status==='COUNTING'||d.status==='RECOUNT');
+function paintDraft(){
+ const el=$('#draftState'),d=state.count.data;if(!el||!countEditable(d))return;
+ const k=draftPending(d.cycle_id);
+ el.className='draft-state '+(k?'wait':'ok');
+ el.textContent=k?`⏳ ${n(k)} item belum terkirim, aman di perangkat ini`:'✓ Semua hitungan tersimpan';
+}
+let draftBusy=null;
+const syncDrafts=opt=>draftBusy||(draftBusy=syncDraftsRun(opt||{}).finally(()=>{draftBusy=null;paintDraft()}));
+async function syncDraftsRun({all=false}){
+ const d=state.count.data;if(state.page!=='count'||!countEditable(d)||!draftPending(d.cycle_id))return [];
+ const cid=d.cycle_id,shown=new Map($$('#countTable tr[data-sku]').map(tr=>[tr.dataset.sku,tr]));
+ try{
+  for(const tr of shown.values()){
+   if(!tr.querySelector('[data-dirty]')||tr.dataset.clash||(!all&&document.activeElement?.dataset.dirty&&tr.contains(document.activeElement)))continue;
+   try{await saveRowQ(tr)}catch(ex){if(!/bilangan bulat/.test(ex.message||''))throw ex}
+  }
+  if(!savePosAvailable||!countRowsAvailable)return [];
+  return await syncHiddenDrafts(cid,sku=>shown.has(sku)&&shown.get(sku).querySelector('[data-dirty]'));
+ }catch(ex){return []} // tetap di draft, dicoba lagi pada putaran berikutnya
+}
+// Draft item yang tidak sedang tampil. Angka yang sudah diubah perangkat lain tidak ditimpa: dikembalikan sebagai bentrok.
+async function syncHiddenDrafts(cid,skip,force=false){
+ const skus=Object.keys(readCountDraft(cid)).filter(sku=>!skip(sku)),clash=[];
+ for(let i=0;i<skus.length;i+=100){
+  const part=skus.slice(i,i+100),res=await rpc('count_rows',{p_cycle:cid,p_skus:part});
+  if(!countEditable(res))return clash;
+  const rows=new Map((res.rows||[]).map(x=>[x.sku,x]));
+  for(const sku of part){
+   const job=saveQ.then(()=>sendDraft(cid,sku,rows.get(sku),force));saveQ=job.catch(()=>{});
+   if(await job)clash.push(sku);
+  }
+ }
+ return clash;
+}
+async function sendDraft(cid,sku,srv,force){
+ const dr=readCountDraft(cid),row=dr[sku];if(!row)return false;
+ // Hapus dari draft hanya bila nilainya belum diketik ulang selama permintaan berjalan.
+ const tr=[...$$('#countTable tr[data-sku]')].find(x=>x.dataset.sku===sku);
+ const done=k=>{const now=readCountDraft(cid),cur=now[sku];if(!cur||cur[k]!==row[k])return;draftDrop(cur,k);draftPut(now,sku,cur);writeCountDraft(cid,now);
+  const inp=tr&&fieldOf(tr,k);if(inp&&inp.value===row[k])delete inp.dataset.dirty};
+ if(!srv){delete dr[sku];writeCountDraft(cid,dr);return false} // item sudah tidak ada di SO ini
+ const payload={sku};let clash=false;
+ for(const k of draftKeys(row)){
+  const v=k==='reason'?String(row[k]??'').trim():String(row[k]??''),at=String(srv[k]??'');
+  if(v===at){done(k);continue}
+  if(k!=='reason'&&v!==''&&!/^\d+$/.test(v)){clash=true;continue}
+  if(!force&&at!==''&&at!==row._b?.[k]){clash=true;continue}
+  payload[k]=v;
+ }
+ if(Object.keys(payload).length>1){
+  const locked=ptLocked(),pic=locked?ptPic(cid):'',fill=locked?!!pic:!myPos();
+  let st;
+  try{st=locked?await rpc('save_pos_team',{p_cycle:cid,p_row:payload,p_fill_zero:fill,p_pic:pic||null}):await rpc('save_pos',{p_cycle:cid,p_row:payload,p_fill_zero:fill})}
+  catch(ex){
+   if(!/^KOLOM_TERKUNCI/.test(ex.message||''))throw ex;
+   const lost=POS.filter(([k])=>k in payload&&!ptCan(k,pic));if(!lost.length)throw ex;
+   toast(`Tidak tersimpan: ${sku}, ${lost.map(([k,l])=>`${l} = ${payload[k]||'kosong'}`).join(', ')}. Kolom itu sudah dipegang tim lain.`,true);
+   lost.forEach(([k])=>done(k));return clash;
+  }
+  for(const k of Object.keys(payload))if(k!=='sku')done(k);
+  if(tr&&!tr.querySelector('[data-dirty]')){delete tr.dataset.clash;tr.removeAttribute('title')}
+  applyRemoteRow(st);broadcastRow(st);
+ }
+ return clash;
+}
+setInterval(()=>{if(navigator.onLine!==false&&document.visibilityState==='visible')syncDrafts()},15000);
+window.addEventListener('online',()=>syncDrafts());
+document.addEventListener('visibilitychange',()=>{syncDrafts({all:document.visibilityState==='hidden'})});
+window.addEventListener('pagehide',()=>{syncDrafts({all:true})});
 // Kirim semua ketikan yang belum tersimpan (hanya kolom yang diketik di perangkat ini).
 async function flushCountDirty(){
- const rows=[...new Set($$('#countTable [data-dirty]').map(i=>i.closest('tr[data-sku]')).filter(Boolean))];
+ const rows=[...new Set($$('#countTable [data-dirty]').map(i=>i.closest('tr[data-sku]')).filter(tr=>tr&&!tr.dataset.clash))];
  for(const tr of rows)await saveRowQ(tr);
  return rows.length;
 }
@@ -1594,6 +1757,17 @@ async function saveCountPage(){
 }
 ACT['count-submit']=async()=>{
  await saveCountPage();const cid=state.count.data.cycle_id;
+ // v60: hitungan dari halaman lain yang belum terkirim harus masuk dulu, tidak boleh hilang saat Submit.
+ if(savePosAvailable&&countRowsAvailable&&draftPending(cid)){
+  await draftBusy;const none=()=>false,clash=await syncHiddenDrafts(cid,none);
+  if(clash.length){
+   const names=clash.slice(0,5).join('\n• ')+(clash.length>5?`\n• dan ${n(clash.length-5)} item lain`:'');
+   if(!confirm(`${n(clash.length)} item punya angka di perangkat ini yang belum terkirim, dan angkanya berbeda dengan yang sudah tersimpan:\n• ${names}\n\nOK = pakai angka dari perangkat ini.\nBatal = periksa dulu.`))return;
+   await syncHiddenDrafts(cid,none,true);
+  }
+  paintDraft();
+  if(draftPending(cid))throw Error(`${n(draftPending(cid))} item belum terkirim. Periksa angkanya (harus bilangan bulat), lalu Submit lagi.`);
+ }
  const [all,pend]=await Promise.all([rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'ALL'}),rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'PENDING'})]);
  const total=all.total_filtered,pending=pend.total_filtered;
  if(pending>0){const miss=await ptMissing(cid);throw Error(`${n(pending)} item belum lengkap. ${miss?'Belum terisi: '+miss+'.':'Isi keempat posisi semua item sebelum submit.'}`)}
@@ -2451,9 +2625,9 @@ async function ptRejected(tr,d,ex){
  state.count.pt=await rpc('pos_team_get',{p_cycle:d.cycle_id});
  const pic=ptPic(d.cycle_id),dr=readCountDraft(d.cycle_id),row=dr[tr.dataset.sku]||{},lost=[];
  for(const [k,l] of POS){const inp=fieldOf(tr,k);if(!inp?.dataset.dirty||ptCan(k,pic))continue;
-  lost.push(`${l} = ${inp.value||'kosong'}`);delete inp.dataset.dirty;delete row[k];inp.disabled=true}
+  lost.push(`${l} = ${inp.value||'kosong'}`);delete inp.dataset.dirty;draftDrop(row,k);inp.disabled=true}
  if(!lost.length)throw Error((ex.message||'').replace(/^KOLOM_TERKUNCI: /,''));
- if(Object.keys(row).length)dr[tr.dataset.sku]=row;else delete dr[tr.dataset.sku];writeCountDraft(d.cycle_id,dr);
+ draftPut(dr,tr.dataset.sku,row);writeCountDraft(d.cycle_id,dr);
  ptStale=true;
  if(tr.querySelector('[data-dirty]'))await saveRow(tr);
  toast(`Tidak tersimpan: ${lost.join(', ')}. ${(ex.message||'').replace(/^KOLOM_TERKUNCI: k/,'K')}`,true);
@@ -2789,6 +2963,8 @@ ACT['cln-run']=async()=>{
 };
 ACT['cln-browser']=async()=>{
  const active=new Set((state.dashboard||[]).map(x=>x.cycle_id).filter(Boolean));
+ // v60: satu toko bisa punya beberapa SO berjalan; draft semuanya dipertahankan.
+ for(const c of await listSO({open:true}))if(countEditable(c))active.add(c.id);
  let removed=0;
  try{
   Object.keys(localStorage).filter(k=>k.startsWith('tsiSO_draft_')).forEach(k=>{
