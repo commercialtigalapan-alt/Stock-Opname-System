@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261227-v057';
+export const APP_VERSION='20261228-v058';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore']);
+const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -61,7 +61,7 @@ const rpc=async(name,args={})=>{busy(1);try{
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
  if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
- else if(name==='save_counts'||name==='save_row_with_status'||name==='save_pos')invalidateReportCache();
+ else if(name==='save_counts'||name==='save_row_with_status'||name==='save_pos'||name==='save_pos_team')invalidateReportCache();
  return data;
 }finally{busy(-1)}};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -715,6 +715,8 @@ async function showSchedule(){
  sc.rows=rows;
  const gIds=rows.filter(r=>r.so_type==='GRAND'&&r.status!=='APPROVED').map(r=>r.id);
  const meta=gIds.length?(await g53Rpc('cycle_meta',{p_cycles:gIds}).catch(()=>null))||{}:{};
+ const ptIds=rows.filter(r=>['SCHEDULED','COUNTING','RECOUNT'].includes(r.status)).map(r=>r.id);
+ const ptMap=ptIds.length?(await ptRpc('pos_team_list',{p_cycles:ptIds}).catch(()=>null))||{}:{};
  const created=sc.justCreated;
  if(created && rows.some(r=>r.id===created.id)){sc.folders=sc.folders||{};sc.folders[created.store]=true}
  // v52: SO yang sudah selesai (APPROVED) tidak ditampilkan di Create Schedule agar daftar tetap pendek.
@@ -733,7 +735,7 @@ async function showSchedule(){
  <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. Hanya SO yang belum selesai yang tampil. SO yang sudah APPROVED dipindah ke Export, Ringkasan SO, dan Berita Acara.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
-   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small></td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
+   <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small>${ptLocked(ptMap[r.id]||[])?`<br><small class="pt-line">🔒 ${escapeHTML(ptText(ptMap[r.id]))}</small>`:''}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
   </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
@@ -885,6 +887,7 @@ function openBuilder(type,cycle){
     <label class="field">Catatan<input id="bNotes" class="input" maxlength="500" value="${escapeHTML(edit?(cycle.notes||''):'')}"/></label>
     <div id="bApproverSlot"></div>
     <div id="bScope"></div>
+    <div id="bPosTeam"></div>
    </div>
    <div class="pcol" id="pCol"><div class="step"><span>2</span><h4>Preview Schedule</h4></div><div id="bPreview"></div></div>
   </div>
@@ -892,12 +895,13 @@ function openBuilder(type,cycle){
  </div>`;
  document.body.appendChild(ov);
  renderScope().catch(ex=>toast(ex.message,true));
+ ptBuilderLoad(b).catch(ex=>toast(ex.message,true));
 }
 function closeBuilder(){document.getElementById('builder')?.remove();state.builder=null}
 ACT['b-close']=()=>closeBuilder();
 ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
 ACT['b-mode']=async el=>{const b=state.builder;if(!b)return;b.scopeMode=el.dataset.v;if(b.scopeMode==='TEAMS'&&!b.teams.length)b.teams.push({name:'POS 1',scope:newScope()});await renderScope()};
-CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';await renderScope()};
+CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';ptBuilderLoad(b).catch(ex=>toast(ex.message,true));await renderScope()};
 CHG['b-field']=()=>schedulePreview();
 
 async function ensureStats(b,cats){
@@ -1038,6 +1042,7 @@ async function renderScope(){
  box.innerHTML=modeSeg+body;
  scrollRestore(snap);
  if(b.scopeMode==='SCOPE'){drawSkuChips();updateCatSummary()}
+ ptDraw('b');
  updatePreview();
 }
 CHG['b-cat']=async el=>{
@@ -1143,8 +1148,10 @@ ACT['b-save']=async()=>{
   if(!b.teams.length)throw Error('Tambahkan minimal satu tim/POS.');
   p_teams=teamsPayload(b);
  }
+ const ptTeams=b.pt?ptPayload(b.pt):null; // v58: periksa nama tim/PIC sebelum jadwal dibuat
  // Periksa scope pada database SAAT tombol Create diklik, bukan mengandalkan
  // preview asynchronous yang bisa ketinggalan pilihan terakhir.
+ let ptErr='';
  const statusEl=$('#bSaveStatus');if(statusEl)statusEl.textContent='Memeriksa item eligible...';
  try{
   const gAll=b.scopeMode==='ALL'&&b.type==='GRAND';
@@ -1156,13 +1163,14 @@ ACT['b-save']=async()=>{
   const gMsg=g?`\n\nSemua item: ${n(g.total)} (semua diisi toko, tanpa kaitan Partial SO)`:'';
   if(count<1)throw Error('Jadwal belum dibuat: 0 item bisa di-SO pada pilihan ini. Buka Cakupan Item untuk memeriksa penguncian atau pilih warna/item lain.');
   if(b.mode==='create'){
-   if(!confirm(`Buat jadwal ${b.type==='GRAND'?'Grand':'Partial'} SO untuk ${labelStore(store)} pada ${date} dengan ${n(count)} item?${gMsg}`)){
+   if(!confirm(`Buat jadwal ${b.type==='GRAND'?'Grand':'Partial'} SO untuk ${labelStore(store)} pada ${date} dengan ${n(count)} item?${gMsg}${ptLocked(ptTeams)?`\n\nKunci kolom:\n${ptText(ptTeams,'\n')}`:''}`)){
     if(statusEl)statusEl.textContent='Pembuatan dibatalkan.';return;
    }
    if(statusEl)statusEl.textContent='Menyimpan jadwal ke database...';
    const out=await rpc('schedule_create',{p_store:store,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    if(!out?.cycle_id||!(Number(out.scope_count)>0))throw Error('Server belum mengonfirmasi nomor/jumlah item jadwal. Periksa daftar sebelum mengulangi Create agar tidak duplikat.');
    await saveApprover(b,out.cycle_id);
+   ptErr=await ptBuilderSave(b,out.cycle_id,ptTeams);
    state.sch.folders=state.sch.folders||{};
    state.sch.folders[store]=true;
    state.sch.store=store; // tampilkan toko tempat jadwal baru benar-benar tersimpan
@@ -1170,6 +1178,7 @@ ACT['b-save']=async()=>{
   }else{
    await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    await saveApprover(b,b.cycleId);
+   ptErr=await ptBuilderSave(b,b.cycleId,ptTeams);
    state.sch.folders=state.sch.folders||{};state.sch.folders[store]=true;state.sch.store=store;
   }
   closeBuilder();
@@ -1177,7 +1186,8 @@ ACT['b-save']=async()=>{
   // hanya karena permintaan daftar yang terpisah sedang mengalami gangguan.
   try{
    await showSchedule();
-   toast(b.mode==='create'?`Jadwal disimpan: ${n(count)} item. Lihat folder ${labelStore(store)}.`:'Jadwal diperbarui.');
+   if(ptErr)toast('Jadwal tersimpan, tetapi kunci kolom gagal disimpan: '+ptErr+' Buka Edit pada jadwal ini untuk mengulang.',true);
+   else toast(b.mode==='create'?`Jadwal disimpan: ${n(count)} item. Lihat folder ${labelStore(store)}.`:'Jadwal diperbarui.');
   }catch(refreshErr){
    toast('Jadwal berhasil tersimpan, tetapi daftar gagal dimuat. Klik Refresh, jangan tekan Create ulang.',true);
   }
@@ -1305,23 +1315,28 @@ async function loadCount(cid){
  const sch=(state.count.cycles||[]).find(r=>r.id===id);
  if(sch?.status==='SCHEDULED')return countStart(schedArg(sch));
  const q=state.count;
- if(q.teamCid!==id){q.teamCid=id;try{q.team=localStorage.getItem('tsiSO_team_'+id)||q.team||''}catch(e){}}
- const data=await rpc('count_page',{p_cycle:id,p_offset:q.offset,p_limit:50,p_search:q.search,p_filter:q.filter,p_team:q.team||null});q.data=data;countLastFetchedAt=Date.now();joinCountChannel(id);
+ const ptReq=ptRpc('pos_team_get',{p_cycle:id});ptReq.catch(()=>{});
+ if(q.teamCid!==id){q.teamCid=id;let saved=null;try{saved=localStorage.getItem('tsiSO_team_'+id)}catch(e){}
+  q.team=saved||q.team||'';
+  // v58: PIC yang namanya sama dengan tim/POS item langsung melihat item timnya.
+  if(saved===null&&!q.team&&sch?.team_map?.length){q.pt=await ptReq;q.team=ptItemTeam(sch,ptPic(id))}}
+ const [data,pt]=await Promise.all([rpc('count_page',{p_cycle:id,p_offset:q.offset,p_limit:50,p_search:q.search,p_filter:q.filter,p_team:q.team||null}),ptReq]);q.data=data;q.pt=pt;countLastFetchedAt=Date.now();joinCountChannel(id);
  const edit=data.status==='COUNTING'||data.status==='RECOUNT';
  const keepUp=$('#upPanel');
  const back=state.me.role!=='store'?`<div class="crumb"><button class="btn ghost" data-act="count-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store))}</span></div>`:'';
  const options=[['ALL','Semua Item'],['PENDING','Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']].map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
  const teams=data.teams||[];
  const teamSel=teams.length?`<select id="countTeam" class="input" data-change="count-team" title="Tim / POS perangkat ini (tersimpan di perangkat)"><option value="">Semua Tim / POS</option>${teams.map(t=>`<option value="${escapeHTML(t)}" ${t===q.team?'selected':''}>${escapeHTML(t)}</option>`).join('')}</select>`:'';
- const mine=myPos();
- const posSel=edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
+ const locked=ptLocked(pt?.teams),pic=locked?ptPic(id):'';
+ const mine=locked?'':myPos();
+ const posSel=locked?'':edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
- $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div><div class="card">
+ $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit)}<div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?btn('Submit Counting','count-submit','dark'):''}</div>
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
-  <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${mine===k?'pos-mine':''}">${l}</th>`).join('')}<th class="num">Total</th><th>${grand?'Alasan / Keterangan':'Alasan (wajib jika selisih)'}</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
+  <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>${grand?'Alasan / Keterangan':'Alasan (wajib jika selisih)'}</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?q.offset+1:0)}–${n(Math.min(q.offset+50,data.total_filtered))} dari ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','count-prev','outline')}${btn('Berikutnya →','count-next','outline')}</div></div>
-  <div class="footerhint">Input tersimpan otomatis per kolom: hanya angka yang diketik di perangkat ini yang dikirim, jadi beberapa perangkat (POS) bisa menghitung bersamaan tanpa saling menimpa. ${mine?`Perangkat ini mengisi posisi <b>${escapeHTML(POS.find(([k])=>k===mine)[1])}</b>.`:'Pilih <b>Posisi saya</b> bila tiap perangkat menghitung satu posisi.'} Tekan Submit Counting untuk mengirim semua hasil ke validasi SPV.</div>
+  <div class="footerhint">Input tersimpan otomatis per kolom: hanya angka yang diketik di perangkat ini yang dikirim, jadi beberapa perangkat (POS) bisa menghitung bersamaan tanpa saling menimpa. ${locked?'Kolom terkunci sesuai pembagian tim/PIC di atas. Kolom tim lain hanya bisa dibaca.':mine?`Perangkat ini mengisi posisi <b>${escapeHTML(POS.find(([k])=>k===mine)[1])}</b>.`:'Pilih <b>Posisi saya</b> bila tiap perangkat menghitung satu posisi.'} Tekan Submit Counting untuk mengirim semua hasil ke validasi SPV.</div>
  </div>`;
  const slot=$('#upSlot');
  if(slot){if(keepUp)slot.replaceWith(keepUp);else slot.outerHTML=uploadPanelHTML(s)}
@@ -1349,10 +1364,11 @@ const myPos=()=>{try{const v=localStorage.getItem(POS_KEY)||'';return POS.some((
 const isGrandCount=()=>state.count.data?.so_type==='GRAND'||(state.count.cycles||[]).find(r=>r.id===state.count.data?.cycle_id)?.so_type==='GRAND';
 function countRowHTML(x,edit){
  const needsReason=x.status==='SELISIH'&&!(x.reason||'').trim();
- const mine=myPos();
+ const locked=ptLocked(),pic=locked?ptPic(state.count.data?.cycle_id):'',old=locked?'':myPos();
+ const isMine=k=>locked?ptMine(k,pic):old===k,allow=k=>locked?ptCan(k,pic):(!old||old===k);
  return `<tr data-sku="${escapeHTML(x.sku)}">
   <td class="nm"><div class="nm-sub">${nameBadge(x.name,x.category)}${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:''}</div></td>
-  ${POS.map(([k,l])=>{const can=edit&&(!mine||mine===k);return `<td class="${mine===k?'pos-mine':mine?'pos-other':''}"><div class="pos-wrap"><input class="input count-num pos" data-change="count-row" data-pos="${k}" type="number" min="0" step="1" inputmode="numeric" aria-label="${l}" ${can?'':'disabled'} ${mine&&mine!==k?`title="Diisi perangkat ${escapeHTML(l)}"`:''} value="${x[k]??''}"/>${can?`<button class="calc-btn" data-act="calc-open" data-label="${escapeHTML(l)}" title="Kalkulator ${l}">🧮</button>`:''}</div></td>`}).join('')}
+  ${POS.map(([k,l])=>{const ok=allow(k),can=edit&&ok;return `<td class="${isMine(k)?'pos-mine':ok?'':'pos-other'}"><div class="pos-wrap"><input class="input count-num pos" data-change="count-row" data-pos="${k}" type="number" min="0" step="1" inputmode="numeric" aria-label="${l}" ${can?'':'disabled'} ${ok?'':`title="${escapeHTML(locked?'Dipegang '+ptOwners(k).join(', '):'Diisi perangkat '+l)}"`} value="${x[k]??''}"/>${can?`<button class="calc-btn" data-act="calc-open" data-label="${escapeHTML(l)}" title="Kalkulator ${l}">🧮</button>`:''}</div></td>`}).join('')}
   <td class="num total">${x.total==null?'—':n(x.total)}</td>
   <td><input class="input noteval ${needsReason?'needs-reason':''}" data-change="count-row" maxlength="500" placeholder="${isGrandCount()?'Alasan / keterangan':'Alasan (wajib jika selisih)'}" ${edit?'':'disabled'} value="${escapeHTML(x.reason||'')}"/></td>
   <td class="st-cell">${statusCell(x.status,x.reason)}</td></tr>`;
@@ -1421,19 +1437,23 @@ async function saveRow(tr){
    const v=k==='reason'?inp.value.trim():inp.value;
    if(k!=='reason'&&v!==''&&!/^\d+$/.test(v))throw Error('Qty harus bilangan bulat >=0: '+sku);
    payload[k]=v;sent[k]=inp.value;}
-  const fill=!myPos();
+  const locked=ptLocked(),pic=locked?ptPic(d.cycle_id):'';
+  const fill=locked?!!pic:!myPos();
   if(!Object.keys(sent).length)return;
   tr.classList.add('row-saving');
   try{
-   const st=await rpc('save_pos',{p_cycle:d.cycle_id,p_row:payload,p_fill_zero:fill});
+   const st=locked?await rpc('save_pos_team',{p_cycle:d.cycle_id,p_row:payload,p_fill_zero:fill,p_pic:pic||null})
+    :await rpc('save_pos',{p_cycle:d.cycle_id,p_row:payload,p_fill_zero:fill});
    // Lepas tanda "belum tersimpan" untuk kolom yang tidak diubah lagi selama request berjalan.
    const dr=readCountDraft(d.cycle_id),row=dr[sku]||{};
    for(const k of Object.keys(sent)){const inp=fieldOf(tr,k);if(inp&&inp.value===sent[k]){delete inp.dataset.dirty;delete row[k]}}
    if(Object.keys(row).length)dr[sku]=row;else delete dr[sku];writeCountDraft(d.cycle_id,dr);
    applyServerRow(tr,st);
    broadcastRow(st);
+   if(locked&&st.rev!==state.count.pt?.rev)ptStale=true;
    return;
   }catch(ex){
+   if(locked&&/^KOLOM_TERKUNCI/.test(ex.message||''))return await ptRejected(tr,d,ex);
    if(!rpcMissing(ex,'save_pos'))throw ex;
    savePosAvailable=false;console.warn('RPC save_pos belum tersedia; memakai mekanisme simpan v45. Jalankan SQL 052.');
   }finally{tr.classList.remove('row-saving')}
@@ -1538,7 +1558,7 @@ ACT['count-submit']=async()=>{
  await saveCountPage();const cid=state.count.data.cycle_id;
  const [all,pend]=await Promise.all([rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'ALL'}),rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'PENDING'})]);
  const total=all.total_filtered,pending=pend.total_filtered;
- if(pending>0)throw Error(`${n(pending)} item belum lengkap. Isi keempat posisi semua item sebelum submit.`);
+ if(pending>0){const miss=await ptMissing(cid);throw Error(`${n(pending)} item belum lengkap. ${miss?'Belum terisi: '+miss+'.':'Isi keempat posisi semua item sebelum submit.'}`)}
  if(!confirm(`Ringkasan counting:\n• Total Item: ${n(total)}\n• Lengkap: ${n(total)}\n\nItem berstatus Selisih wajib sudah berisi alasan. Setelah submit, counting dikunci. Lanjutkan?`))return;
  await rpc('submit',{p_cycle:cid});clearCountDraft(cid,Object.keys(readCountDraft(cid)));
  toast('Counting SUBMITTED. Menunggu validasi SPV.');
@@ -2240,6 +2260,176 @@ CHG['g53-flag']=async el=>{
  await rpc('grand_approver_flag',{p_user:el.dataset.id,p_on:el.checked});
  toast(el.checked?'Akun dipetakan sebagai Approver Grand SO.':'Akun dilepas dari Approver Grand SO.');
 };
+
+/* ---------- v58: Kunci kolom hitung per Tim / PIC ----------
+   Dibagi sejak Create Schedule, bisa dipindah di Counting. Nama PIC perangkat diingat, jadi SO berikutnya
+   dengan nama yang sama langsung terkunci. Akun toko yang dipilih sebagai PIC dikenali otomatis saat login.
+   Server (save_pos_team) memeriksa ulang setiap angka. SO tanpa pembagian memakai "Posisi saya" seperti biasa. */
+let ptAvailable=true,ptStale=false;
+async function ptRpc(name,args){
+ if(!ptAvailable)return null;
+ try{return await rpc(name,args)}
+ catch(ex){if(rpcMissing(ex,name)){ptAvailable=false;state.online=true;return null}throw ex}
+}
+const ptTeams=()=>state.count.pt?.teams||[];
+const ptLocked=(t=ptTeams())=>!!t&&t.some(x=>x.pos?.length);
+const ptOwners=(k,t=ptTeams())=>t.filter(x=>x.pos.includes(k)).map(x=>x.name);
+const ptText=(t,sep=' · ')=>POS.map(([k,l])=>`${l}: ${ptOwners(k,t).join(' + ')||'semua'}`).join(sep);
+const ptSame=(a,b)=>String(a||'').trim().toUpperCase()===String(b||'').trim().toUpperCase();
+const ptGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const ptPut=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+// PIC perangkat ini: pilihan di SO ini, lalu akun yang login, lalu nama yang terakhir dipakai perangkat.
+function ptPic(cid){
+ const t=ptTeams(),find=v=>v?t.find(x=>ptSame(x.name,v))?.name:'';
+ const own=ptGet('tsiSO_pic_'+cid);
+ if(own==='*'&&state.me.role!=='store')return '';
+ return find(own)||t.find(x=>x.user_id&&x.user_id===state.me.id)?.name||(state.me.role==='store'?find(ptGet('tsiSO_pic')):'')||'';
+}
+const ptMine=(k,pic)=>!!pic&&ptOwners(k).some(x=>ptSame(x,pic));
+const ptCan=(k,pic)=>!ptOwners(k).length||ptMine(k,pic)||(!pic&&state.me.role!=='store');
+const ptItemTeam=(sch,pic)=>pic?(sch?.team_map||[]).find(t=>ptSame(t.name,pic))?.name||'':'';
+
+function ptPanelHTML(cid,pt,edit){
+ if(!pt||!edit)return '';
+ if(!ptLocked(pt.teams))return `<div class="card pt-panel pt-empty"><span class="small muted">Kolom hitung belum dibagi per tim/PIC.</span>${btn('🔒 Bagi kolom per tim','pt-edit','outline')}</div>`;
+ const pic=ptPic(cid),g=pt.progress||{},store=state.me.role==='store';
+ const who=pic||!store?`<label class="pt-me">Perangkat ini<select class="input" data-change="pt-pic">${store?'':`<option value="*" ${pic?'':'selected'}>Semua kolom (${escapeHTML(ROLE_LABEL[state.me.role])})</option>`}${pt.teams.map(t=>`<option value="${escapeHTML(t.name)}" ${t.name===pic?'selected':''}>${escapeHTML(t.name)}</option>`).join('')}</select></label>`:'';
+ return `<div class="card pt-panel">
+  <div class="pt-head"><b>🔒 Pembagian kolom hitung</b>${who}${btn('Atur tim','pt-edit','outline')}</div>
+  ${pic||!store?'':`<div class="pt-ask"><b>Siapa yang memakai perangkat ini?</b><div class="row">${pt.teams.map(t=>`<button class="btn primary" data-act="pt-iam" data-name="${escapeHTML(t.name)}">${escapeHTML(t.name)}</button>`).join('')}</div><small>Pilih sekali saja. SO berikutnya dengan nama yang sama langsung terbuka.</small></div>`}
+  <div class="pt-tiles">${POS.map(([k,l])=>{const o=ptOwners(k,pt.teams),done=Number(g[k])||0,tot=Number(g.total)||0;
+   return `<div class="pt-tile ${ptMine(k,pic)?'mine':''}"><div class="pt-t"><b>${l}</b><span class="small ${tot&&done>=tot?'pt-ok':'muted'}">${n(done)}/${n(tot)} terisi</span></div>
+    <select class="input" data-change="pt-move" data-pos="${k}" aria-label="Pindahkan kolom ${l}">
+     ${o.length>1?`<option value="" selected>${escapeHTML(o.join(' + '))}</option>`:''}
+     ${pt.teams.map(t=>`<option value="=${escapeHTML(t.name)}" ${o.length===1&&o[0]===t.name?'selected':''}>${escapeHTML(t.name)}</option>`).join('')}
+     <option value="*" ${o.length?'':'selected'}>Semua tim (tidak dikunci)</option><option value="+">+ Tim / PIC lain…</option></select></div>`}).join('')}</div>
+ </div>`;
+}
+async function ptPick(name){
+ if(countHasDirty())await flushCountDirty();
+ const cid=state.count.data.cycle_id;
+ ptPut('tsiSO_pic_'+cid,name);if(name!=='*'&&state.me.role==='store')ptPut('tsiSO_pic',name);
+ const sch=(state.count.cycles||[]).find(r=>r.id===cid),q=state.count;
+ if(sch?.team_map?.length){q.team=ptItemTeam(sch,name);q.offset=0;ptPut('tsiSO_team_'+cid,q.team)}
+ await loadCount();
+}
+CHG['pt-pic']=async el=>ptPick(el.value);
+ACT['pt-iam']=async el=>ptPick(el.dataset.name);
+async function ptCommit(teams,rev,msg){
+ if(countHasDirty())await flushCountDirty();
+ const cid=state.count.data.cycle_id;
+ try{await rpc('pos_team_set',{p_cycle:cid,p_teams:teams,p_rev:rev});toast(msg)}
+ catch(ex){toast((ex.message||'').replace(/^PEMBAGIAN_BERUBAH: /,''),true);await loadCount();return false}
+ await loadCount();return true;
+}
+CHG['pt-move']=async el=>{
+ const k=el.dataset.pos,v=el.value,pt=state.count.pt,label=POS.find(x=>x[0]===k)[1];
+ if(!v)return;
+ if(v==='+'){await loadCount();return ptOpen(k)}
+ const to=v==='*'?null:v.slice(1);
+ const teams=pt.teams.map(t=>({...t,pos:POS.map(x=>x[0]).filter(p=>p===k?t.name===to:t.pos.includes(p))}));
+ await ptCommit(teams,pt.rev,to?`Kolom ${label} dipindah ke ${to}.`:`Kolom ${label} dibuka untuk semua tim.`);
+};
+
+/* Editor dipakai di dua tempat: 'b' = form jadwal, 'c' = jendela di Counting */
+const ptEd=w=>w==='b'?state.builder?.pt:state.ptEdit;
+const ptRow=(t={})=>({name:t.name||'',user_id:t.user_id||null,pos:new Set(t.pos||[])});
+function ptEditorHTML(w,ed){
+ const free=POS.filter(([k])=>!ed.teams.some(t=>t.pos.has(k))).map(x=>x[1]);
+ const itemTeams=w==='b'&&state.builder.scopeMode==='TEAMS'&&state.builder.teams.length;
+ return `<datalist id="ptNames_${w}">${(ed.people?.accounts||[]).map(a=>`<option value="${escapeHTML(a.name)}"></option>`).join('')}</datalist>
+  ${ed.teams.map((t,i)=>`<div class="pt-row"><input class="input" list="ptNames_${w}" maxlength="60" placeholder="Nama tim / PIC" value="${escapeHTML(t.name)}" data-change="pt-name" data-w="${w}" data-i="${i}" aria-label="Nama tim atau PIC ${i+1}"/>
+   <div class="pt-cols">${POS.map(([k,l])=>`<button type="button" class="pt-col ${t.pos.has(k)?'on':''}" aria-pressed="${t.pos.has(k)}" data-act="pt-col" data-w="${w}" data-i="${i}" data-k="${k}">${l}</button>`).join('')}</div>
+   <button type="button" class="btn danger" data-act="pt-del" data-w="${w}" data-i="${i}">Hapus</button></div>`).join('')}
+  <div class="row pt-tools"><button type="button" class="btn outline" data-act="pt-add" data-w="${w}">+ Tambah Tim / PIC</button>
+   ${itemTeams?`<button type="button" class="btn outline" data-act="pt-items" data-w="${w}">Ambil nama Tim / POS di atas</button>`:''}
+   ${!ed.teams.length&&ed.people?.last?.length?`<button type="button" class="btn outline" data-act="pt-last" data-w="${w}">Pakai pembagian SO terakhir</button>`:''}</div>
+  ${ed.teams.length?`<small class="muted">${free.length===4?'Belum ada kolom yang dipilih, jadi SO ini tidak dikunci.':free.length?`<b>${free.join(', ')}</b> belum dibagi: bisa diisi semua tim.`:'Semua kolom sudah dibagi.'} Satu kolom boleh dipegang lebih dari satu tim.</small>`:''}`;
+}
+function ptDraw(w){
+ const ed=ptEd(w),box=w==='b'?$('#bPosTeam'):$('#ptBody');if(!box)return;
+ if(!ed){box.innerHTML=!ptAvailable&&isAdmin()?'<div class="note warning small">Kunci kolom per tim/PIC belum aktif. Jalankan SQL 202612280058_kunci_kolom_tim.sql.</div>':'';return}
+ box.innerHTML=w==='b'?`<div class="scope-box"><div class="scope-head"><b>🔒 Kunci kolom hitung per Tim / PIC</b><span class="small muted">Opsional. Bisa dipindah nanti di Counting.</span></div>${ptEditorHTML(w,ed)}</div>`:ptEditorHTML(w,ed);
+}
+CHG['pt-name']=el=>{const ed=ptEd(el.dataset.w),t=ed?.teams[+el.dataset.i];if(!t)return;t.name=el.value.trim();
+ t.user_id=(ed.people?.accounts||[]).find(a=>ptSame(a.name,t.name))?.id||null};
+ACT['pt-col']=el=>{const t=ptEd(el.dataset.w)?.teams[+el.dataset.i];if(!t)return;const k=el.dataset.k;t.pos.has(k)?t.pos.delete(k):t.pos.add(k);ptDraw(el.dataset.w)};
+ACT['pt-add']=el=>{const w=el.dataset.w,ed=ptEd(w);if(!ed)return;ed.teams.push(ptRow());ptDraw(w);
+ const f=$$(`[data-change="pt-name"][data-w="${w}"]`);f[f.length-1]?.focus()};
+ACT['pt-del']=el=>{const ed=ptEd(el.dataset.w);if(!ed)return;ed.teams.splice(+el.dataset.i,1);ptDraw(el.dataset.w)};
+ACT['pt-last']=el=>{const ed=ptEd(el.dataset.w);if(!ed)return;ed.teams=(ed.people?.last||[]).map(ptRow);ptDraw(el.dataset.w)};
+ACT['pt-items']=el=>{const ed=ptEd(el.dataset.w);if(!ed)return;
+ for(const t of state.builder.teams){const nm=(t.name||'').trim();if(nm&&!ed.teams.some(x=>ptSame(x.name,nm)))ed.teams.push(ptRow({name:nm}))}ptDraw(el.dataset.w)};
+function ptPayload(ed){
+ const rows=ed.teams.filter(t=>t.name||t.pos.size),seen=new Set();
+ for(const t of rows){
+  if(!t.name)throw Error('Kunci kolom: isi nama tim/PIC untuk kolom yang sudah dipilih.');
+  const key=t.name.toUpperCase();if(seen.has(key))throw Error(`Kunci kolom: nama ${t.name} dipakai dua kali.`);seen.add(key);
+ }
+ return rows.map(t=>({name:t.name,user_id:t.user_id,pos:POS.map(x=>x[0]).filter(k=>t.pos.has(k))}));
+}
+async function ptBuilderLoad(b){
+ const store=b.store,first=!b.pt;
+ const [people,cur]=await Promise.all([ptRpc('pos_team_people',{p_store:store}),first&&b.cycleId?ptRpc('pos_team_get',{p_cycle:b.cycleId}):null]);
+ if(state.builder!==b||b.store!==store)return;
+ if(!people)return ptDraw('b');
+ if(first)b.pt={teams:(cur?.teams||[]).map(ptRow),rev:cur?.rev??null};
+ b.pt.people=people;
+ // Toko diganti: nama tetap, akun dicocokkan ulang dengan toko baru.
+ b.pt.teams.forEach(t=>{t.user_id=people.accounts.find(a=>ptSame(a.name,t.name))?.id||null});
+ if(first)b.pt.orig=JSON.stringify(ptPayload(b.pt));
+ ptDraw('b');
+}
+async function ptBuilderSave(b,id,teams){
+ if(!teams||!b.pt||JSON.stringify(teams)===b.pt.orig)return '';
+ try{await rpc('pos_team_set',{p_cycle:id,p_teams:teams,p_rev:b.mode==='edit'?b.pt.rev:null});return ''}
+ catch(ex){return (ex.message||'').replace(/^PEMBAGIAN_BERUBAH: /,'')}
+}
+async function ptOpen(addPos){
+ const pt=state.count.pt;if(!pt)return;
+ const people=await ptRpc('pos_team_people',{p_store:state.store});
+ state.ptEdit={teams:pt.teams.map(ptRow),rev:pt.rev,people};
+ if(addPos||!pt.teams.length){
+  if(addPos)state.ptEdit.teams.forEach(t=>t.pos.delete(addPos));
+  state.ptEdit.teams.push(ptRow({pos:addPos?[addPos]:[]}));
+ }
+ $('#ptModal')?.remove();
+ const ov=document.createElement('div');ov.id='ptModal';ov.className='modal-bg';
+ ov.innerHTML=`<div class="modal pt-modal"><div class="modal-head"><div><h3>Atur kolom hitung per tim</h3><p>Angka yang sudah terisi tidak berubah. Perangkat lain menyesuaikan otomatis.</p></div><button class="x" data-act="pt-close" title="Tutup">×</button></div>
+  <div class="pt-body" id="ptBody"></div><div class="modal-foot"><button class="btn outline" data-act="pt-close">Batal</button><button class="btn primary" data-act="pt-save">Simpan pembagian</button></div></div>`;
+ document.body.appendChild(ov);ptDraw('c');
+ const f=$$('#ptBody [data-change="pt-name"]');if(f.length&&!f[f.length-1].value)f[f.length-1].focus();
+}
+ACT['pt-edit']=async()=>ptOpen();
+ACT['pt-close']=()=>{$('#ptModal')?.remove();state.ptEdit=null};
+ACT['pt-save']=async()=>{
+ const ed=state.ptEdit;if(!ed)return;
+ const teams=ptPayload(ed);
+ if(state.count.data&&await ptCommit(teams,ed.rev,'Pembagian kolom disimpan.'))ACT['pt-close']();
+ else if(state.count.pt)ed.rev=state.count.pt.rev; // sudah dimuat ulang; simpan berikutnya memakai versi terbaru
+};
+// Kolom dipindah saat perangkat ini masih mengetik: buang ketikan di kolom itu saja, simpan sisanya.
+async function ptRejected(tr,d,ex){
+ state.count.pt=await rpc('pos_team_get',{p_cycle:d.cycle_id});
+ const pic=ptPic(d.cycle_id),dr=readCountDraft(d.cycle_id),row=dr[tr.dataset.sku]||{},lost=[];
+ for(const [k,l] of POS){const inp=fieldOf(tr,k);if(!inp?.dataset.dirty||ptCan(k,pic))continue;
+  lost.push(`${l} = ${inp.value||'kosong'}`);delete inp.dataset.dirty;delete row[k];inp.disabled=true}
+ if(!lost.length)throw Error((ex.message||'').replace(/^KOLOM_TERKUNCI: /,''));
+ if(Object.keys(row).length)dr[tr.dataset.sku]=row;else delete dr[tr.dataset.sku];writeCountDraft(d.cycle_id,dr);
+ ptStale=true;
+ if(tr.querySelector('[data-dirty]'))await saveRow(tr);
+ toast(`Tidak tersimpan: ${lost.join(', ')}. ${(ex.message||'').replace(/^KOLOM_TERKUNCI: k/,'K')}`,true);
+ // Kunci kolom yang sudah pindah di semua baris tanpa mengganggu ketikan di kolom lain, lalu muat ulang bila aman.
+ $$('#countTable .pos').forEach(i=>{if(!i.dataset.dirty&&!ptCan(i.dataset.pos,pic))i.disabled=true});
+ if(document.activeElement?.disabled)document.activeElement.blur();
+ ptRefresh();
+}
+function ptRefresh(){if(ptStale&&state.page==='count'&&!isTypingCount()&&!countHasDirty()){ptStale=false;loadCount().catch(()=>{})}}
+document.addEventListener('focusout',()=>{if(ptStale)setTimeout(ptRefresh,600)});
+async function ptMissing(cid){
+ const pt=await ptRpc('pos_team_get',{p_cycle:cid}).catch(()=>null);if(!pt?.progress)return '';
+ return POS.map(([k,l])=>{const m=pt.progress.total-pt.progress[k],o=ptOwners(k,pt.teams);return m>0?`${l}${o.length?' ('+o.join(', ')+')':''} ${n(m)} item`:''}).filter(Boolean).join(', ');
+}
 
 /* ---------- v52: Kelola toko (Admin) ---------- */
 function storeAdminHTML(list){
