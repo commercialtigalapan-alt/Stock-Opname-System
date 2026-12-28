@@ -1652,12 +1652,29 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 /* v61: cakupan Grand SO + progres per tim */
 .gcov-h{margin:16px 0 8px;font-size:13px}
 .gcov-h small{font-weight:500}
-.gcov-teams{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
-.gcov-team{font:inherit;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--ink);display:block}
-.gcov-team:hover{border-color:#fdba74}
-.gcov-team.on{border-color:var(--or);background:#fff7ed}
-.gcov-team .bar{display:block;margin:6px 0}
-.gcov-team small{color:#475569;font-size:12px}
 .gcov-tt{display:flex;justify-content:space-between;gap:8px}
 .gcov-table{width:100%}
 .filters .gcov-cycle{min-width:min(100%,310px)}
+.gcov-tt b:empty{display:none}
+/* v62: jumlah SKU, progres per tim dan per posisi */
+.gcov-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.gcov-num{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fffaf5}
+.gcov-num small,.gcov-num span{display:block;color:#475569;font-size:12px}
+.gcov-num b{font-size:23px;font-variant-numeric:tabular-nums}
+.gcov-num.g b{color:#047857}.gcov-num.a b{color:#b45309}.gcov-num.o b{color:#c2410c}
+.gcov-rows{display:grid;gap:8px}
+.gcov-row{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.5fr);gap:8px;border:1.5px solid var(--line);border-radius:12px;padding:6px;background:#fff}
+.gcov-row.all{background:#f5f3ff;border-color:#ddd6fe}
+.gcov-row.on:not(.all){border-color:var(--or);background:#fff7ed}
+.gcov-main,.gcov-pos{font:inherit;color:var(--ink);background:transparent;border:1.5px solid transparent;border-radius:9px;text-align:left;cursor:pointer;padding:6px 8px}
+.gcov-main:hover,button.gcov-pos:hover{border-color:#fdba74}
+.gcov-main .bar{display:block;margin:6px 0}
+.gcov-main small{color:#475569;font-size:12px}
+.gcov-poses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.gcov-pos{border-color:#eef0f4;background:#fff}
+.gcov-pos small,.gcov-pos span{display:block;font-size:11.5px;color:#475569}
+.gcov-pos b{font-size:15px;font-variant-numeric:tabular-nums}
+.gcov-pos.on{border-color:var(--or);background:#ffedd5}
+.gcov-pos.off{cursor:default;opacity:.55}
+@media(max-width:900px){.gcov-row{grid-template-columns:minmax(0,1fr)}.gcov-nums{grid-template-columns:repeat(2,minmax(0,1fr))}.gcov-num:nth-child(1){grid-column:1/-1}}
+@media(max-width:560px){.gcov-poses{grid-template-columns:repeat(2,minmax(0,1fr))}}
