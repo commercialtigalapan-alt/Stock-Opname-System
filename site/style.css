@@ -1648,3 +1648,16 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 #countTable tr[data-clash] input[data-dirty]{border-color:#dc2626;background:#fef2f2}
 #builder .cat-grid{max-height:min(46vh,380px)}
 @media (max-width:900px){.builder{display:flex;flex-direction:column}.builder>.bcol,.builder>.pcol{flex:none;align-self:stretch}}
+
+/* v61: cakupan Grand SO + progres per tim */
+.gcov-h{margin:16px 0 8px;font-size:13px}
+.gcov-h small{font-weight:500}
+.gcov-teams{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.gcov-team{font:inherit;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--ink);display:block}
+.gcov-team:hover{border-color:#fdba74}
+.gcov-team.on{border-color:var(--or);background:#fff7ed}
+.gcov-team .bar{display:block;margin:6px 0}
+.gcov-team small{color:#475569;font-size:12px}
+.gcov-tt{display:flex;justify-content:space-between;gap:8px}
+.gcov-table{width:100%}
+.filters .gcov-cycle{min-width:min(100%,310px)}
