@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261228-v062';
+export const APP_VERSION='20261228-v063';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -676,7 +676,7 @@ function importRows(csv){
   const err=new Error(`Ditemukan ${conflicts.length} duplikat Nama Item berkonflik. Contoh: ${conflicts[0].name} (baris ${conflicts[0].firstLine} & ${conflicts[0].nextLine}). Unduh laporan konflik dan perbaiki file CSV. Stok tidak diubah.`);
   err.conflicts=conflicts;throw err;
  }
- out.skipped=parsed.length-body.length;out.deduplicated=merged.length;out.dedupeDetails=merged;
+ out.skipped=parsed.length-body.length;out.skippedNames=parsed.filter(v=>String(v[cEnd]||'').trim().startsWith('-')).map(v=>String(v[cName]||'').replace(/\s+/g,' ').trim());out.deduplicated=merged.length;out.dedupeDetails=merged;
  return out;
 }
 
@@ -696,9 +696,11 @@ function schActions(r){
  if(r.status==='SCHEDULED'){
   a.push(btn('▶ Proses','sch-start','primary',{store:r.store_code,id:r.id}));
   a.push(btn('✎ Edit','sch-edit','outline',{id:r.id}));
+  if(r.so_type==='PARTIAL'&&nb63State!==false)a.push(btn('＋ Barang baru','nb-open','outline',{id:r.id}));
   a.push(btn('Hapus','sch-del','danger',{id:r.id}));
  }else if(r.status==='COUNTING'||r.status==='RECOUNT'){
   a.push(btn('Lanjut Counting','count-open','primary',{store:r.store_code,cycle:r.id}));
+  if(r.status==='COUNTING'&&nb63State!==false)a.push(btn('＋ Barang baru','nb-open','outline',{id:r.id}));
   if(mgr)a.push(btn('Hapus','sch-del','danger',{id:r.id}));
  }else{
   // v50: Store dan SO yang detailnya sudah diarsip membuka Ringkasan SO (bukan Validasi)
@@ -877,7 +879,7 @@ const isEmptyRule=r=>!r.categories.length&&!r.skus.length;
 // item yang eligible (rasio terendah toko) ke scope_skus saat Create/Preview.
 function autoPendingRule(b){
  if(b.type==='GRAND')return {};
- return {categories:(b.catList||[]).map(x=>x.category).filter(Boolean),colors:{},skus:[]};
+ return {categories:(b.catList||[]).map(x=>x.category).filter(c=>String(c||'').trim()),colors:{},skus:b.inv?.store===b.store?b.inv.no_category||[]:[]}; // v63: item tanpa kategori ikut lewat namanya
 }
 
 function ownerScope(b,owner){return owner==='main'?b.scope:b.teams[Number(owner)]?.scope}
@@ -886,7 +888,7 @@ function openBuilder(type,cycle){
  const sc=state.sch;const edit=!!cycle;
  if(g59State===false)g59State=null; // SQL 059 mungkin baru dijalankan: periksa lagi
  const b={mode:edit?'edit':'create',cycleId:cycle?.id||null,type:edit?cycle.so_type:(type||'GRAND'),store:edit?cycle.store_code:(sc.store||state.store||state.stores[0]?.code||''),
-  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),openCats:new Set(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
+  scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),openCats:new Set(),catList:null,timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
  if(edit){
   b.scope=scopeFromRule(cycle.scope_rule);
   b.teams=(cycle.team_map||[]).map(t=>({name:t.name,scope:scopeFromRule(t.rule)}));
@@ -995,7 +997,7 @@ function colorPanelHTML(owner,cat,set,list){
 }
 const catCount=(b,cat)=>Number(b.catList?.find(c=>c.category===cat)?.count||0);
 // Item tanpa kategori tidak dikenal aturan kategori di server; hanya ikut lewat mode Otomatis / item manual.
-const namedCats=b=>b.catList.map(c=>c.category).filter(c=>String(c||'').trim());
+const namedCats=b=>(b.catList||[]).map(c=>c.category).filter(c=>String(c||'').trim());
 const catOpen=(b,owner,cat)=>b.openCats.has(ownerKey(owner,cat));
 function catBlockHTML(b,owner,cat,scope){
  const on=scope.cats.has(cat),open=catOpen(b,owner,cat);const set=scope.cats.get(cat);const list=b.stats.get(cat);
@@ -1027,6 +1029,7 @@ function paintCatBars(){
  for(const el of $$('#builder [data-blk]')){
   const [owner,...c]=el.dataset.blk.split('|');el.querySelector('.cat-used').textContent=catUsedText(b,owner,c.join('|'));
  }
+ paintFinds();
 }
 // Tambahkan kategori ke pilihan. Pilihan warna yang sudah ada tidak diubah.
 // Grand: tidak perlu membaca warna. Partial: warna dibaca supaya kategori yang seluruhnya terkunci dilewati.
@@ -1059,15 +1062,11 @@ function teamCardsHTML(b){
  if(!b.teams.length)return '<div class="empty small">Belum ada tim/POS. Tambahkan tim, lalu pilih category dan warna untuk tiap tim.</div>';
  return b.teams.map((t,i)=>`<div class="team-card">
    <div class="team-head"><span class="team-no">${i+1}</span><input class="input" value="${escapeHTML(t.name)}" maxlength="60" data-change="b-team-name" data-idx="${i}" placeholder="Nama tim / POS"/><button class="btn danger" data-act="b-team-del" data-idx="${i}">Hapus</button></div>
+   ${findHTML(b,String(i))}
    ${catBarHTML(b,String(i))}
    <div class="cat-grid">${catBlocksHTML(b,String(i),t.scope)}</div>
    <div class="small muted team-count" id="tc${i}">Belum dihitung</div>
  </div>`).join('');
-}
-function drawSkuChips(){
- const b=state.builder;if(!b)return;
- const box=$('#bSkuChips');if(box)box.innerHTML=[...b.scope.skus].map(s=>`<span class="sku-chip mono">${escapeHTML(s)} <button class="chip-x" data-act="b-sku-del" data-sku="${escapeHTML(s)}" title="Hapus">×</button></span>`).join('')||'<span class="small muted">Belum ada Item manual.</span>';
- const c=$('#bSkuCount');if(c)c.textContent=b.scope.skus.size;
 }
 // Scroll: simpan posisi semua induk scrollable, pulihkan setelah render ulang
 function scrollSnap(el){const arr=[];let p=el;while(p&&p!==document.body){if(p.scrollTop)arr.push([p,p.scrollTop]);p=p.parentElement}return arr}
@@ -1085,15 +1084,18 @@ function updateCatSummary(){
  const b=state.builder;if(!b)return;
  const el=$('#catSum');if(!el)return;
  const part=[...b.scope.cats].filter(([c,s])=>s&&s.size<(b.stats.get(c)||[]).length).length;
- el.textContent=`${n(b.scope.cats.size)} kategori dipilih${part?` (${n(part)} hanya sebagian warna)`:''} · ${n(b.scope.skus.size)} item manual`;
+ el.textContent=`${n(b.scope.cats.size)} kategori dipilih${part?` (${n(part)} hanya sebagian warna)`:''} · ${n(b.scope.skus.size)} item satuan`;
 }
 async function renderScope(){
  if(state.builder)fillApprover(state.builder).catch(()=>{});
  const b=state.builder;if(!b)return;const box=$('#bScope');if(!box)return;
  const modes=[['ALL',b.type==='GRAND'?'Otomatis: Semua Item':'Otomatis: Sisa SO'],['SCOPE','Category & Warna'],['TEAMS','Bagi per Tim / POS']];
  if(!modes.some(m=>m[0]===b.scopeMode))b.scopeMode=modes[0][0];
- if(!b.catList){b.catList=await rpc('categories',{p_store:b.store})}
- if(state.builder!==b)return;
+ if(!b.catList){
+  const store=b.store,[cats,inv]=await Promise.all([rpc('categories',{p_store:store}),nb63Inv(store).catch(()=>null)]);
+  if(state.builder!==b||b.store!==store)return;
+  b.catList=cats;b.inv=inv;
+ }
  if(b.type==='GRAND')await g59Ready(b.store);
  if(state.builder!==b)return;
  const free=grandFree(b);
@@ -1114,13 +1116,9 @@ async function renderScope(){
     <div class="scope-head"><b>Category & Warna</b></div>
     <p class="small muted">Centang satu, beberapa, atau semua kategori. Semua warnanya langsung ikut; klik "Warna" bila hanya sebagian warna yang di-SO. ${free?'Grand SO: semua item bisa dipilih, termasuk yang sudah pernah SO.':'Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.'}</p>
     <div class="small" id="catSum"></div>
+    ${findHTML(b,'main')}
     ${catBarHTML(b,'main')}
     <div class="cat-grid">${catBlocksHTML(b,'main',b.scope)}</div>
-    <div class="scope-head"><b>Item manual (opsional)</b></div>
-    <div class="sku-cloud" id="bSkuChips"></div>
-    <input id="bSearch" class="input" value="${escapeHTML(b.skuQ)}" placeholder="${free?'Cari nama item, lalu Enter':'Cari item yang belum menyelesaikan putaran, lalu Enter'}" data-change="b-search"/>
-    <div id="bSkuList" class="sku-list"></div>
-    <div class="small muted">Item manual dipilih: <b id="bSkuCount">${b.scope.skus.size}</b></div>
    </div>`;
  }else{
   body=`<div class="scope-box">
@@ -1133,7 +1131,7 @@ async function renderScope(){
  if(b.type==='GRAND'&&!free&&b.scopeMode!=='ALL')body='<div class="note warning">SQL 059 belum dijalankan di Supabase, jadi item yang sudah pernah SO masih terkunci di Grand SO.</div>'+body;
  box.innerHTML=modeSeg+body;
  scrollRestore(snap);
- if(b.scopeMode==='SCOPE'){drawSkuChips();updateCatSummary()}
+ if(b.scopeMode==='SCOPE')updateCatSummary();
  paintCatBars();
  ptDraw('b');
  updatePreview();
@@ -1181,15 +1179,109 @@ CHG['b-color']=async el=>{
  if(!set.size)s.cats.delete(cat);
  redrawBlock(owner,cat);
 };
-CHG['b-sku']=el=>{const b=state.builder;if(!b)return;el.checked?b.scope.skus.add(el.value):b.scope.skus.delete(el.value);drawSkuChips();updateCatSummary();schedulePreview()};
-ACT['b-sku-del']=async el=>{const b=state.builder;if(!b)return;b.scope.skus.delete(el.dataset.sku);drawSkuChips();updateCatSummary();const cb=$$('#bSkuList input').find(x=>x.value===el.dataset.sku);if(cb)cb.checked=false;schedulePreview()};
-CHG['b-search']=async el=>{
- const b=state.builder;if(!b)return;b.skuQ=el.value.trim();
- const d=await rpc('sku_coverage',{p_store:b.store,p_filter:grandFree(b)?'ALL':'DIPILIH',p_search:b.skuQ,p_offset:0,p_limit:50});
- if(d.version<40)throw Error('Migrasi pemilihan item belum aktif.');
- const box=$('#bSkuList');if(!box||state.builder!==b)return;
- box.innerHTML=(d.items||[]).map(x=>{const sel=b.scope.skus.has(x.sku);const dis=!grandFree(b)&&!x.eligible&&!sel;
-   return `<label class="sku-row ${dis?'locked':''}"><input type="checkbox" data-change="b-sku" value="${escapeHTML(x.sku)}" ${sel?'checked':''} ${dis?'disabled':''}/><span class="sku-name-pick">${escapeHTML(x.name)}</span><span class="ratio ${x.ratio?'r1':'r0'}">${n(x.ratio)}x</span><em>${dis?'Terkunci':'Bisa'}</em></label>`}).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>';
+/* v63: satu kotak cari untuk kategori, warna, dan item. Hasilnya langsung bisa dicentang. */
+const FIND_MAX=40;
+const findWords=q=>String(q||'').toUpperCase().trim().split(/\s+/).filter(Boolean);
+function findHTML(b,owner){
+ if(!b.catList?.length)return '';
+ const o=escapeHTML(owner),q=ownerScope(b,owner)?.q||'';
+ return `<div class="find"><input type="search" class="input" data-find-q="${o}" value="${escapeHTML(q)}" maxlength="120" autocomplete="off" placeholder="Cari kategori, warna, atau nama item" aria-label="Cari kategori, warna, atau nama item"/><div data-find-out="${o}" aria-live="polite"></div></div>`;
+}
+// Item sudah ikut lewat kategori/warna yang dicentang (warna dibaca sama seperti fungsi SQL-nya).
+function byCat(scope,x){
+ if(!scope.cats.has(x.category))return false;
+ const set=scope.cats.get(x.category);return !set||set.has(colorName(x.name,x.category));
+}
+// Item masuk ke tim pertama yang cocok; tim sebelumnya yang sudah memuat item ini.
+function earlierTeam(b,owner,x){
+ return owner==='main'?null:b.teams.slice(0,Number(owner)).find(t=>t.scope.skus.has(x.sku)||byCat(t.scope,x))||null;
+}
+function findState(b,owner,scope,x){
+ if(scope.skus.has(x.sku))return{on:true,can:true,note:'Dipilih'};
+ if(byCat(scope,x))return{on:true,can:false,note:'Ikut kategori'};
+ const t=earlierTeam(b,owner,x);if(t)return{on:false,can:false,note:'Sudah di '+(t.name||'tim lain')};
+ if(!grandFree(b)&&!x.eligible)return{on:false,can:false,note:'Terkunci'};
+ const so=!grandFree(b)&&(x.so||[]).find(o=>o.type==='PARTIAL'&&o.id!==b.cycleId);
+ if(so)return{on:false,can:false,note:'Sudah di '+nbSoName(so)};
+ return{on:false,can:true,note:''};
+}
+function paintFinds(){
+ const b=state.builder;if(!b?.catList)return;
+ for(const el of $$('#builder [data-find-out]')){
+  const owner=el.dataset.findOut,scope=ownerScope(b,owner);if(!scope)continue;
+  const q=(scope.q||'').trim(),words=findWords(q);let shown=0;
+  for(const blk of $$('#builder [data-blk]')){
+   if(!blk.dataset.blk.startsWith(owner+'|'))continue;
+   const cat=blk.dataset.blk.slice(owner.length+1).toUpperCase();
+   blk.hidden=!words.every(w=>cat.includes(w));if(!blk.hidden)shown++;
+  }
+  const bar=$$('#builder [data-bar]').find(x=>x.dataset.bar===owner);if(bar)bar.hidden=!!q;
+  const list=el.querySelector('.find-list'),top=list?.scrollTop||0;
+  el.innerHTML=findOutHTML(b,owner,scope,q,shown)+findChipsHTML(owner,scope);
+  const now=el.querySelector('.find-list');if(now)now.scrollTop=top;
+ }
+}
+function findChipsHTML(owner,scope){
+ const k=scope.skus.size;if(!k)return '';
+ const o=escapeHTML(owner),list=[...scope.skus];
+ return `<div class="find-picked"><div class="find-head"><b>${n(k)} item dipilih satuan</b><button type="button" class="link-btn muted-link" data-act="b-sku-clear" data-owner="${o}">Kosongkan</button></div><div class="sku-cloud">${list.slice(0,30).map(x=>`<span class="sku-chip mono">${escapeHTML(x)} <button type="button" class="chip-x" data-act="b-sku-del" data-owner="${o}" data-sku="${escapeHTML(x)}" title="Hapus" aria-label="Hapus ${escapeHTML(x)}">×</button></span>`).join('')}${k>30?`<span class="small muted">+${n(k-30)} lainnya</span>`:''}</div></div>`;
+}
+function findOutHTML(b,owner,scope,q,shown){
+ if(!q)return '';
+ const o=escapeHTML(owner),free=grandFree(b),catNote=`<div class="small muted">${shown?`${n(shown)} kategori cocok, tampil di bawah.`:'Tidak ada nama kategori yang cocok.'}</div>`;
+ if(q.length<2)return catNote;
+ const h=scope.hits;
+ if(!h||h.q!==q)return catNote+'<div class="small muted">Mencari item…</div>';
+ if(h.error)return catNote+`<div class="note warning small">Pencarian item gagal: ${escapeHTML(h.error)}</div>`;
+ if(!h.total)return catNote+(shown?'':`<div class="note warning small nb-inv"><span><b>"${escapeHTML(q)}" tidak ada di inventory toko ini.</b> ${b.inv?.uploaded_at?`Inventory terakhir di-upload ${nbWhen(b.inv.uploaded_at)}. `:''}Bila barangnya sudah ada di Moka, Upload Inventory toko ini dulu.</span></div>`);
+ const colors=(h.colors||[]).map(c=>{
+  const set=scope.cats.get(c.category),on=scope.cats.has(c.category)&&(!set||set.has(c.color)),can=on||free||c.eligible>0;
+  return `<button type="button" class="find-color ${on?'on':''}" data-act="b-find-color" data-owner="${o}" data-cat="${escapeHTML(c.category)}" data-color="${escapeHTML(c.color)}" aria-pressed="${on}" ${can?'':'disabled'}><i style="background:${colorHex(c.color)}"></i><span><b>${escapeHTML(c.color)}</b><small>${escapeHTML(c.category)} · ${n(free?c.count:c.eligible)} item${can?'':' · terkunci'}</small></span>${on?'✓':'＋'}</button>`}).join('');
+ const st=h.items.map(x=>findState(b,owner,scope,x)),add=st.filter(x=>x.can&&!x.on).length;
+ return catNote+(colors?`<div class="find-head"><b>Warna</b><span class="small muted">klik untuk memilih semua ukurannya</span></div><div class="find-colors">${colors}</div>`:'')+
+  `<div class="find-head"><b>${n(h.total)} item</b>${h.total>h.items.length?`<span class="small muted">tampil ${n(h.items.length)} pertama, tambah kata untuk mempersempit</span>`:''}${add?`<button type="button" class="link-btn" data-act="b-find-all" data-owner="${o}">Pilih ${n(add)} yang tampil</button>`:''}</div>
+  <div class="sku-list find-list">${h.items.map((x,i)=>`<label class="find-row ${st[i].can||st[i].on?'':'locked'}"><input type="checkbox" data-change="b-sku" data-owner="${o}" value="${escapeHTML(x.sku)}" ${st[i].on?'checked':''} ${st[i].can?'':'disabled'}/><span><b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')}${x.ending===undefined?'':` · stok ${n(x.ending)}`}</small></span><em>${escapeHTML(st[i].note)}</em></label>`).join('')}</div>`;
+}
+async function findRun(owner){
+ const b=state.builder,scope=b&&ownerScope(b,owner);if(!scope)return;
+ const q=(scope.q||'').trim();if(q.length<2||scope.hits?.q===q&&!scope.hits.error)return;
+ const store=b.store;let hits;
+ try{
+  const d=await nb63Rpc('item_check',{p_store:store,p_search:q});
+  if(d)hits={q,total:d.total,items:d.items,colors:d.colors};
+  else{ // SQL 063 belum dijalankan: cari nama item saja lewat Cakupan Item
+   const c=await rpc('sku_coverage',{p_store:store,p_filter:'ALL',p_search:q,p_offset:0,p_limit:FIND_MAX});
+   hits={q,total:Number(c.total_filtered)||0,items:c.items||[]};
+  }
+ }catch(ex){hits={q,total:0,items:[],error:ex.message}}
+ if(state.builder!==b||b.store!==store||(scope.q||'').trim()!==q)return; // ketikan sudah berubah
+ scope.hits=hits;paintFinds();
+}
+document.addEventListener('input',e=>{
+ const owner=e.target.dataset?.findQ;if(owner===undefined)return;
+ const b=state.builder,scope=b&&ownerScope(b,owner);if(!scope)return;
+ scope.q=e.target.value;paintFinds();clearTimeout(b.findTimer);b.findTimer=setTimeout(()=>findRun(owner),300);
+});
+function skuChanged(){paintFinds();updateCatSummary();schedulePreview()}
+CHG['b-sku']=el=>{const b=state.builder,scope=b&&ownerScope(b,el.dataset.owner);if(!scope)return;el.checked?scope.skus.add(el.value):scope.skus.delete(el.value);skuChanged()};
+ACT['b-sku-del']=async el=>{const b=state.builder,scope=b&&ownerScope(b,el.dataset.owner);if(!scope)return;scope.skus.delete(el.dataset.sku);skuChanged()};
+ACT['b-sku-clear']=async el=>{const b=state.builder,scope=b&&ownerScope(b,el.dataset.owner);if(!scope)return;scope.skus.clear();skuChanged()};
+ACT['b-find-all']=async el=>{
+ const b=state.builder,owner=el.dataset.owner,scope=b&&ownerScope(b,owner);if(!scope?.hits)return;
+ for(const x of scope.hits.items){const st=findState(b,owner,scope,x);if(st.can&&!st.on)scope.skus.add(x.sku)}
+ skuChanged();
+};
+ACT['b-find-color']=async el=>{
+ const b=state.builder,{owner,cat,color}=el.dataset,scope=b&&ownerScope(b,owner);if(!scope)return;
+ await ensureStats(b,[cat]);
+ if(state.builder!==b||ownerScope(b,owner)!==scope||b.statsErrors?.has(cat))return;
+ if(scope.cats.has(cat))materialize(b,scope,cat);else scope.cats.set(cat,new Set());
+ const set=scope.cats.get(cat);
+ if(set.has(color))set.delete(color);
+ else if(eligibleColors(b,cat).includes(color))set.add(color);
+ else toast('Warna ini masih terkunci di putaran Partial.',true);
+ if(!set.size)scope.cats.delete(cat);
+ redrawBlock(owner,cat);
 };
 CHG['b-team-name']=el=>{const b=state.builder;const t=b&&b.teams[Number(el.dataset.idx)];if(!t)return;t.name=el.value;schedulePreview()};
 ACT['b-team-add']=async()=>{const b=state.builder;if(!b)return;b.teams.push({name:'POS '+(b.teams.length+1),scope:newScope()});await renderScope()};
@@ -1221,9 +1313,10 @@ async function updatePreview(){
  if(state.builder!==b||seq!==b.previewSeq||!$('#bPreview'))return;
  b.previewResult={store,mode:b.scopeMode,count:Number(info.count)||0,error:err};
  if(teamRes){teamRes.teams.forEach((t,i)=>{const el=$('#tc'+i);if(el)el.textContent=`${n(t.count)} item`})}
- const desc=gAll?'Grand SO: semua item inventory':b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} Item manual`:`${n(b.teams.length)} tim/POS`;
+ const desc=gAll?'Grand SO: semua item inventory':b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} item satuan`:`${n(b.teams.length)} tim/POS`;
  $('#bPreview').innerHTML=`<div class="prev">
    <div class="prev-stats"><div><small>Toko</small><b>${escapeHTML(labelStore(store))}</b></div><div><small>Jenis</small><b>${b.type==='GRAND'?'Grand SO':'Partial SO'}</b></div><div><small>Tanggal</small><b>${fmtDate(date)}</b></div><div><small>Jam</small><b>${start||'—'}${end?' – '+end:''}</b></div></div>
+   ${nbInvHTML(b)}
    <div class="prev-big"><small>item yang di-SO</small><b>${n(info.count)}</b><span>${desc}</span></div>
    ${gAll?grandPreviewHTML(b.grand):''}${b.type==='GRAND'&&!gAll&&b.scopeMode!=='ALL'?'<div class="note info small">Grand SO: saat Proses semua item yang cocok dengan pilihan ini dimasukkan, tidak dibatasi putaran atau Partial SO.</div>':''}
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
@@ -1251,7 +1344,7 @@ ACT['b-save']=async()=>{
  }
  if(b.scopeMode==='ALL'&&b.type==='PARTIAL'){
   p_rule=autoPendingRule(b);
-  if(!p_rule.categories.length)throw Error('Inventory belum memiliki kategori untuk Partial otomatis. Pilih Category & Warna atau gunakan Grand SO.');
+  if(!p_rule.categories.length&&!p_rule.skus.length)throw Error('Inventory belum memiliki kategori untuk Partial otomatis. Pilih Category & Warna atau gunakan Grand SO.');
  }
  if(b.scopeMode==='SCOPE'){
   const r=ruleOf(b.scope,b.stats,b);
@@ -1449,7 +1542,7 @@ async function loadCount(cid){
  const posSel=locked?'':edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
  $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit)}<div class="card">
-  <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
+  <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${data.status==='COUNTING'&&nb63State!==false?btn('＋ Barang baru','nb-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
   ${edit&&grand&&g61State!==false?'<div class="note info small"><b>Isi yang ada barangnya saja.</b> Tidak perlu mengetik 0. Kolom yang kosong dihitung 0 saat Submit.</div>':''}
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
   <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>${grand?'Alasan / Keterangan':'Alasan (wajib jika selisih)'}</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
@@ -2355,9 +2448,11 @@ async function showUpload(){
   <div id="fileInfo" class="small muted">Belum ada file dipilih.</div>
   <div id="retailPreview"></div>
   <div class="row">${btn('Upload & Ganti Inventory','do-upload','primary')}${isAdmin()&&g54Available&&Number(s?.inventory_count)>0?btn('🗑 Kosongkan Inventory Toko Ini','g54-inv-clear','danger',{code:state.store,name:labelStore(state.store),count:s.inventory_count}):''}</div>
-  <p class="footerhint">Inventory aktif sekarang: ${n(s?.inventory_count||0)} item. Maksimal 10.000 item per file. Baris Ending negatif dilewati otomatis.</p>
+  <p class="footerhint">Inventory aktif sekarang: ${n(s?.inventory_count||0)} item. Satu file harus berisi semua kategori toko, karena setiap upload mengganti semua inventory. Maksimal 10.000 item per file. Baris Ending negatif dilewati otomatis.</p>
  </div>
+ <div id="nbStore"></div>
  <div class="card" id="uploadHistory"></div>`;
+ nbStoreCard().catch(()=>{});
  upRows=[];upCheck=null;upConflicts=[];
  loadUploadHistory().catch(()=>{});
 }
@@ -2366,11 +2461,13 @@ CHG['file-pick']=async el=>{
  try{
   upRows=[];upCheck=null;upConflicts=[];
   const file=el.files[0];if(!file)return;
-  if(file.size>3*1024*1024)throw Error('File >3MB. Pecah atau rapikan file sebelum upload.');
+  if(file.size>10*1024*1024)throw Error('File lebih dari 10 MB. Jangan dipecah, karena setiap upload mengganti semua inventory toko. Hapus kolom yang tidak dipakai, sisakan nama item, kategori, stok akhir, dan harga.');
   upRows=importRows(await file.text());
   if(!upRows.length)throw Error('Tidak ada item valid dengan Ending >= 0.');
   if($('#fileInfo'))$('#fileInfo').textContent=`Memvalidasi ${n(upRows.length)} Nama Item...`;
-  upCheck=await rpc('upload_check',{p_store:state.store,p_rows:upRows});
+  const store=state.store,[check,cats]=await Promise.all([rpc('upload_check',{p_store:store,p_rows:upRows}),rpc('categories',{p_store:store}).catch(()=>[])]);
+  upCheck=check;const inFile=new Set(upRows.map(x=>x.category));
+  upRows.lostCats=cats.map(c=>c.category).filter(c=>String(c||'').trim()&&!inFile.has(c)); // v63
   renderRetailPreview(upRows,upCheck);
   if($('#fileInfo'))$('#fileInfo').textContent=`Siap: ${n(upCheck.total)} item unik | identitas berdasarkan Nama Item${upRows.deduplicated?` | ${n(upRows.deduplicated)} duplikat aman dirapikan`:''}${upRows.skipped?` | ${n(upRows.skipped)} Ending negatif dilewati`:''}.`;
  }catch(ex){
@@ -2406,7 +2503,9 @@ function renderRetailPreview(rows,check){
  const box=$('#retailPreview');if(!box)return;
  const zero=rows.filter(x=>x.retail===0).length;
  const safeDedup=rows.deduplicated?`<div class="note info"><b>${n(rows.deduplicated)} baris duplikat stok 0 telah dirapikan otomatis.</b> Tidak ada stok yang dijumlahkan atau dikurangi. ${btn('⤓ Unduh daftar duplikat yang dirapikan','up-dedupe-csv','outline')}<p class="small">Contoh: ${escapeHTML(rows.dedupeDetails.slice(0,5).map(d=>d.name).join(', '))}${rows.deduplicated>5?' …':''}</p></div>`:'';
- box.innerHTML=`${safeDedup}<div class="db-grid"><div class="mini"><small>Total Item</small><b>${n(rows.length)}</b></div><div class="mini"><small>Nama unik</small><b>${n(check?.total||rows.length)}</b></div><div class="mini"><small>Harga retail 0</small><b>${n(zero)}</b></div></div>
+ const minus=rows.skippedNames?.length?`<div class="note warning"><b>${n(rows.skippedNames.length)} item stoknya minus di Moka, jadi tidak ikut di-upload dan tidak akan terbaca di SO.</b> Perbaiki stoknya di Moka lalu ekspor ulang.<p class="small">${escapeHTML(rows.skippedNames.slice(0,15).join(', '))}${rows.skippedNames.length>15?' …':''}</p></div>`:'';
+ const lost=rows.lostCats?.length?`<div class="note warning"><b>${n(rows.lostCats.length)} kategori yang sekarang ada di aplikasi tidak ada di file ini.</b> Upload mengganti semua inventory toko, jadi kategori ini akan hilang dari pilihan jadwal SO. Pastikan ekspor Moka memakai semua kategori.<p class="small">${escapeHTML(rows.lostCats.slice(0,20).join(', '))}${rows.lostCats.length>20?' …':''}</p></div>`:'';
+ box.innerHTML=`${lost}${minus}${safeDedup}<div class="db-grid"><div class="mini"><small>Total Item</small><b>${n(rows.length)}</b></div><div class="mini"><small>Kategori</small><b>${n(new Set(rows.map(x=>x.category).filter(c=>String(c||'').trim())).size)}</b></div><div class="mini"><small>Nama unik</small><b>${n(check?.total||rows.length)}</b></div><div class="mini"><small>Harga retail 0</small><b>${n(zero)}</b></div></div>
  <div class="note info">Pencocokan, cakupan, dan hasil SO menggunakan <b>Nama Item</b>. Pastikan nama produk konsisten antarpengunggahan.</div>
  <div class="tablewrap"><table><thead><tr><th>Nama Item</th><th>Category</th><th class="num">Ending</th><th class="num">Harga Retail</th></tr></thead><tbody>${rows.slice(0,80).map(x=>`<tr><td>${escapeHTML(x.name)}</td><td>${escapeHTML(x.category)}</td><td class="num">${n(x.ending)}</td><td class="num">${n(x.retail)}</td></tr>`).join('')}</tbody></table></div><p class="small muted">Menampilkan 80 baris pertama dari ${n(rows.length)} item.</p>`;
 }
@@ -2885,6 +2984,75 @@ async function showGrandCov(){
  </div>`;
 }
 const G61_NOTE='Kosong saat Submit, dihitung 0'; // sama dengan tsi_so_g61_note() di SQL 061
+/* ---------- v63: barang baru — cek kenapa tidak terbaca, dan masukkan ke SO yang sudah dibuat ---------- */
+let nb63State=null; // null = belum dicoba, false = SQL 063 belum dijalankan
+async function nb63Rpc(name,args){
+ if(nb63State===false)return null;
+ try{const d=await rpc(name,args);nb63State=true;return d}
+ catch(ex){if(g51Missing(ex)){nb63State=false;state.online=true;return null}throw ex}
+}
+const NB_SQL='Jalankan SQL 202612280063_barang_baru.sql di Supabase, lalu Refresh.';
+async function nb63Inv(store){const d=await nb63Rpc('item_check',{p_store:store,p_search:''});return d?{...d,store}:null}
+const nbWhen=t=>new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+function nbInvHTML(b){
+ const v=b.inv;if(!v||v.store!==b.store)return '';
+ const old=!v.uploaded_at||Date.now()-new Date(v.uploaded_at)>864e5;
+ return `<div class="note ${old?'warning':'info'} small nb-inv"><span><b>Inventory terakhir di-upload: ${v.uploaded_at?nbWhen(v.uploaded_at):'belum pernah'}</b> (${n(v.inventory)} item${b.catList?`, ${n(namedCats(b).length)} kategori`:''}). Barang yang masuk ke Moka sesudah itu belum terbaca. Upload Inventory dulu.</span>${btn('Cek barang','nb-check','outline sm',{store:b.store})}</div>`;
+}
+function nbModal(id,title,sub,body,foot=''){
+ $('#'+id)?.remove();
+ const ov=document.createElement('div');ov.id=id;ov.className='modal-bg';
+ ov.innerHTML=`<div class="modal nb-modal"><div class="modal-head"><div><h3>${title}</h3><p>${sub}</p></div><button class="x" data-act="g54-close" data-id="${id}" title="Tutup">×</button></div><div class="nb-body">${body}</div><div class="modal-foot">${foot}<button class="btn outline" data-act="g54-close" data-id="${id}">Tutup</button></div></div>`;
+ document.body.appendChild(ov);return ov;
+}
+const nbSoName=x=>`${(x.so_type||x.type)==='PARTIAL'?'Partial':'Grand'} SO ${fmtDate(x.planned_date||x.date)}`;
+const NB_STATUS={SCHEDULED:'terjadwal',COUNTING:'sedang dihitung',RECOUNT:'recount',SUBMITTED:'menunggu validasi'};
+function nbWhy(x){
+ const so=(x.so||[]).map(s=>`${nbSoName(s)} (${NB_STATUS[s.status]||s.status})`).join(', '),partial=(x.so||[]).some(s=>s.type==='PARTIAL');
+ const p=partial?['orange','Partial: sudah di SO lain']:x.eligible?['green','Partial: bisa dipilih']:['red','Partial: terkunci'];
+ const why=partial?'Sudah masuk '+so+'.':x.eligible?(so?'Sudah masuk '+so+'.':'Belum masuk SO mana pun yang sedang jalan.')
+  :`${x.rounds?`Pernah SO ${n(x.rounds)}×`:'Tercatat selesai/dilewati'}, menunggu item lain menyamai putarannya. Admin bisa Buka Kunci di Cakupan Item.${so?' Ada di '+so+'.':''}`;
+ return `<span class="chip ${p[0]}"><i></i>${p[1]}</span> <span class="chip green"><i></i>Grand: bisa</span><div class="small muted">${escapeHTML(why)}${String(x.category||'').trim()?'':' Kategori kosong: tidak muncul di pilihan kategori.'}</div>`;
+}
+ACT['nb-check']=async el=>{
+ const store=el.dataset.store||state.store;
+ const ov=nbModal('nbCheck','Cek Barang',escapeHTML(labelStore(store)),`<form class="toolbar" id="nbForm"><input id="nbQ" class="input grow" maxlength="120" placeholder="Nama barang, misalnya: vest hitam" autocomplete="off"/><button class="btn primary">Cek</button></form><div id="nbOut" class="small muted">Ketik sebagian nama barang yang tidak terbaca.</div>`);
+ $('#nbQ').focus();
+ ov.querySelector('form').addEventListener('submit',async e=>{
+  e.preventDefault();const q=$('#nbQ').value.trim(),out=$('#nbOut');if(!q)return;
+  try{
+   out.textContent='Memeriksa…';const d=await nb63Rpc('item_check',{p_store:store,p_search:q});
+   if(!d){out.textContent=NB_SQL;return}
+   out.innerHTML=d.total?`<p>${n(d.total)} barang ditemukan${d.total>d.items.length?`, tampil ${n(d.items.length)} pertama`:''}. Inventory ${d.uploaded_at?nbWhen(d.uploaded_at):'—'}.</p>${d.items.map(x=>`<div class="nb-item"><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.category||'(Tanpa kategori)')} · stok sistem ${n(x.ending)}</small></div><div>${nbWhy(x)}</div></div>`).join('')}`
+    :`<div class="note warning"><b>"${escapeHTML(q)}" tidak ada di inventory aplikasi.</b> File terakhir di-upload ${d.uploaded_at?nbWhen(d.uploaded_at):'—'}. Pastikan barang sudah masuk ke outlet ini di Moka dan stoknya tidak minus, lalu ekspor dan Upload Inventory lagi.</div>`;
+  }catch(ex){out.textContent=ex.message}
+ });
+};
+// Setelah upload: SO toko ini yang belum memuat sebagian item inventory
+async function nbStoreCard(){
+ const store=state.store;if(!store||!$('#nbStore'))return;
+ const list=await nb63Rpc('new_items_store',{p_store:store});
+ const box=$('#nbStore');if(!box||state.store!==store||!list)return;
+ box.innerHTML=`<div class="card"><div class="card-head"><h3>Barang baru di SO yang sudah dibuat</h3>${btn('Cek barang','nb-check','outline',{store})}</div>${list.length?`<p class="small muted">SO ini dibuat sebelum barangnya ada di inventory, jadi barangnya belum ikut.</p>${list.map(x=>`<div class="nb-item"><div><b>${nbSoName(x)}</b><small>${NB_STATUS[x.status]||x.status}</small></div><div>${btn(`Lihat ${n(x.count)} item`,'nb-open','primary sm',{id:x.cycle_id})}</div></div>`).join('')}`:'<p class="small muted">Semua item inventory yang sesuai cakupan sudah masuk ke SO yang berjalan dan terjadwal.</p>'}</div>`;
+}
+ACT['nb-open']=async el=>{
+ const id=el.dataset.id,d=await nb63Rpc('new_items',{p_cycle:id});
+ if(!d)throw Error(NB_SQL);
+ const name=nbSoName({so_type:d.so_type,planned_date:[...(state.sch.rows||[]),...(state.count.cycles||[])].find(r=>r.id===id)?.planned_date});
+ if(!d.total){nbModal('nbAdd','Barang baru',`${escapeHTML(labelStore(d.store_code))} · ${name}`,`<div class="note info">Tidak ada barang baru untuk SO ini. Bila ada barang yang tidak terbaca, periksa dengan Cek barang.</div>`,btn('Cek barang','nb-check','outline',{store:d.store_code}));return}
+ const all=d.total>d.items.length;
+ const ov=nbModal('nbAdd',`${n(d.total)} barang belum masuk SO`,`${escapeHTML(labelStore(d.store_code))} · ${name}`,
+  `<p class="small muted">Hitungan yang sudah diisi tidak berubah.${all?` Tampil ${n(d.items.length)} pertama; tombol di bawah memasukkan semuanya.`:' Hapus centang barang yang tidak perlu ikut.'}</p>${all?'':'<label class="nb-all"><input type="checkbox" id="nbAll" checked/> <b>Pilih semua</b></label>'}${d.items.map(x=>`<label class="nb-item"><div>${all?'':`<input type="checkbox" name="nbSku" value="${escapeHTML(x.sku)}" checked/> `}<b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.category||'(Tanpa kategori)')}${x.team?' · '+escapeHTML(x.team):''}</small></div><div class="small">stok sistem ${n(x.ending)}</div></label>`).join('')}`,
+  `<button class="btn primary" id="nbSave">Masukkan ke SO</button>`);
+ const boxes=[...ov.querySelectorAll('[name="nbSku"]')],save=$('#nbSave'),paint=()=>{const k=all?d.total:boxes.filter(x=>x.checked).length;save.textContent=`Masukkan ${n(k)} barang ke SO`;save.disabled=!k;const a=$('#nbAll');if(a){a.checked=k===boxes.length;a.indeterminate=k>0&&k<boxes.length}};
+ paint();ov.addEventListener('change',e=>{if(e.target.id==='nbAll')boxes.forEach(x=>{x.checked=e.target.checked});paint()});
+ save.addEventListener('click',async()=>{
+  save.disabled=true;
+  try{const o=await nb63Rpc('add_items',{p_cycle:id,p_skus:all?null:boxes.filter(x=>x.checked).map(x=>x.value)});
+   ov.remove();toast(`${n(o.added)} barang dimasukkan ke ${name}.`);await refreshDashboard();await render();
+  }catch(ex){toast(ex.message,true);paint()}
+ });
+};
 ACT['cov-tab']=async el=>{state.cov.tab=el.dataset.v;covClearSelection();await showCoverage()};
 ACT['gcov-open']=async el=>{Object.assign(state.cov,{store:state.store,tab:isGrandCount()?'GRAND':'PARTIAL',skipMode:false});gcovReset({cycle:el.dataset.id});state.page='coverage';await render()};
 CHG['gcov-cycle']=async el=>{gcovReset({cycle:el.value});await showGrandCov()};

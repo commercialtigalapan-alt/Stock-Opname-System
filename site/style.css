@@ -1678,3 +1678,34 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 .gcov-pos.off{cursor:default;opacity:.55}
 @media(max-width:900px){.gcov-row{grid-template-columns:minmax(0,1fr)}.gcov-nums{grid-template-columns:repeat(2,minmax(0,1fr))}.gcov-num:nth-child(1){grid-column:1/-1}}
 @media(max-width:560px){.gcov-poses{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* v63: barang baru */
+.nb-modal{max-width:680px}
+.nb-body{padding:14px 20px;overflow:auto;display:grid;gap:8px;align-content:start}
+.nb-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.nb-item small{display:block;color:var(--muted)}
+.nb-item>div:last-child:not(:has(.chip)){text-align:right}
+.nb-inv{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.nb-inv span{flex:1 1 240px}
+@media(max-width:560px){.nb-item{grid-template-columns:minmax(0,1fr);gap:6px}.nb-item>div:last-child:not(:has(.chip)){text-align:left}}
+
+/* v63: cari kategori, warna, dan item di form jadwal */
+#builder [hidden]{display:none!important}
+#builder .find{display:grid;gap:8px;margin:8px 0}
+#builder .find [data-find-out]{display:grid;gap:8px}
+#builder .find [data-find-out]:empty{display:none}
+#builder .find-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+#builder .find-head .link-btn{margin-left:auto}
+#builder .find-list{max-height:260px;background:#fff}
+#builder .find-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px;border-radius:8px;cursor:pointer}
+#builder .find-row:hover{background:#fff7ed}
+#builder .find-row input{accent-color:#f97316}
+#builder .find-row b{overflow-wrap:anywhere}
+#builder .find-row small,#builder .find-color small{display:block;color:var(--muted);font-weight:400}
+#builder .find-row em{font-style:normal;font-size:12px;color:var(--muted);max-width:130px;text-align:right}
+#builder .find-row.locked{opacity:.6;cursor:not-allowed}
+#builder .find-colors{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;max-height:170px;overflow:auto}
+#builder .find-color{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+#builder .find-color i{width:16px;height:16px;border-radius:50%;border:1px solid #cbd5e1}
+#builder .find-color.on{border-color:#f97316;background:#fff7ed}
+#builder .find-color:disabled{opacity:.55;cursor:not-allowed}
