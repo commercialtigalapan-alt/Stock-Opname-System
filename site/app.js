@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261228-v058';
+export const APP_VERSION='20261228-v059';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','start','start_cycle','start_cycle_checked','submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -762,6 +762,14 @@ async function startScheduledSafely(cycleId,storeCode){
  if(Number(d?.missing_count))detail.push(`${n(d.missing_count)} tidak ada di inventory`);
  if(Number(d?.active_count))detail.push(`${n(d.active_count)} masih dalam SO lain`);
  if(Number(d?.scope_changed_count))detail.push(`${n(d.scope_changed_count)} tidak sesuai kategori/tim`);
+ // v59: Grand SO tidak dibatasi putaran. Bila server menganggap 0 item siap (semua pernah SO), mulai lewat jalur Grand.
+ if(!ready&&row?.so_type==='GRAND'&&await g59Ready(d?.store_code||storeCode)){
+  if(!confirm(`Mulai Grand SO?\n\n${grandAllItems(row)?'Semua item inventory':'Semua item yang cocok dengan cakupan jadwal'} dimasukkan, termasuk yang sudah pernah SO.\n\nStok sistem diambil dari inventory saat ini.`))return {started:false,needsEdit:false};
+  const out=await rpc('grand_start',{p_cycle:cycleId});
+  if(!out?.cycle_id)throw Error('Server belum mengonfirmasi SO dimulai. Periksa status jadwal sebelum mengulangi.');
+  toast(`Grand SO dimulai: ${n(out.started_count)} item siap dihitung.`);
+  return {started:true,out};
+ }
  if(!ready){
   alert(`Jadwal belum dapat dimulai. Dari ${n(total)} item, tidak ada yang masih bisa di-SO.${detail.length?'\nPenyebab: '+detail.join(', ')+'.':''}\n\nJadwal tidak dihapus dan rasio tidak diubah. Silakan Edit untuk memilih ulang item yang memenuhi syarat.`);
   return {started:false,needsEdit:true};
@@ -802,6 +810,21 @@ async function g51Rpc(name,args){
  try{return await rpc(name,args)}
  catch(ex){if(g51Missing(ex)){g51Available=false;state.online=true;return null}throw ex}
 }
+// v59: Grand SO bebas kunci putaran. true bila SQL 059 terpasang; bila belum, form memakai aturan lama.
+let g59State=null;
+async function g59Ready(store){
+ if(g59State!==null)return g59State;
+ try{await rpc('grand_scope_preview',{p_store:store,p_rule:{},p_teams:[]});g59State=true}
+ catch(ex){if(!g51Missing(ex))throw ex;g59State=false;state.online=true}
+ return g59State;
+}
+const grandFree=b=>b?.type==='GRAND'&&g59State===true;
+// Jumlah item pada satu warna yang boleh dipilih: Grand = semua, Partial = hanya putaran terendah
+const pickable=(b,x)=>Number((grandFree(b)?x.sku_count:x.eligible_count)??0);
+async function scopeCheck(b,store,rule,teams){
+ if(grandFree(b))return rpc('grand_scope_preview',{p_store:store,p_rule:teams?null:rule,p_teams:teams||[]});
+ return teams?rpc('teams_preview',{p_store:store,p_teams:teams}):rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:rule});
+}
 // Sama dengan tsi_so_g51_is_all di SQL: Grand tanpa category/item/tim = semua item
 function grandAllItems(r){
  if(!r||r.so_type!=='GRAND')return false;
@@ -839,12 +862,12 @@ function scopeFromRule(rule){
  }
  return s;
 }
-function ruleOf(scope,stats){
+function ruleOf(scope,stats,b=state.builder){
  const categories=[...scope.cats.keys()];const colors={};
  for(const [cat,set] of scope.cats){
   if(!set)continue;
   const list=stats.get(cat)||[];
-  const all=list.filter(x=>Number(x.eligible_count??0)>0).map(x=>x.color);
+  const all=list.filter(x=>pickable(b,x)>0).map(x=>x.color);
   if(all.length&&(set.size<all.length||all.length<list.length))colors[cat]=[...set];
  }
  return{categories,colors,skus:[...scope.skus]};
@@ -858,9 +881,10 @@ function autoPendingRule(b){
 }
 
 function ownerScope(b,owner){return owner==='main'?b.scope:b.teams[Number(owner)]?.scope}
-function teamsPayload(b){return b.teams.map(t=>({name:(t.name||'').trim()||'Tim',rule:ruleOf(t.scope,b.stats)}))}
+function teamsPayload(b){return b.teams.map(t=>({name:(t.name||'').trim()||'Tim',rule:ruleOf(t.scope,b.stats,b)}))}
 function openBuilder(type,cycle){
  const sc=state.sch;const edit=!!cycle;
+ if(g59State===false)g59State=null; // SQL 059 mungkin baru dijalankan: periksa lagi
  const b={mode:edit?'edit':'create',cycleId:cycle?.id||null,type:edit?cycle.so_type:(type||'GRAND'),store:edit?cycle.store_code:(sc.store||state.store||state.stores[0]?.code||''),
   scopeMode:'ALL',scope:newScope(),teams:[],stats:new Map(),statsErrors:new Map(),catList:null,skuQ:'',timer:null,previewSeq:0,previewResult:null,saveError:'',autoPartial:edit?cycle.grand_auto!==false:true,grand:null};
  if(edit){
@@ -899,11 +923,18 @@ function openBuilder(type,cycle){
 }
 function closeBuilder(){document.getElementById('builder')?.remove();state.builder=null}
 ACT['b-close']=()=>closeBuilder();
-ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
+ACT['b-type']=async el=>{const b=state.builder;if(!b)return;b.type=el.dataset.v;if(b.type==='GRAND')await g59Ready(b.store);else dropLocked(b);if(state.builder!==b)return;$$('#bCol [data-act="b-type"]').forEach(x=>x.classList.toggle('on',x.dataset.v===b.type));await renderScope()};
 ACT['b-mode']=async el=>{const b=state.builder;if(!b)return;b.scopeMode=el.dataset.v;if(b.scopeMode==='TEAMS'&&!b.teams.length)b.teams.push({name:'POS 1',scope:newScope()});await renderScope()};
 CHG['b-store']=async el=>{const b=state.builder;if(!b)return;b.store=el.value;b.scope=newScope();b.teams=[];b.stats=new Map();b.statsErrors=new Map();b.catList=null;b.previewResult=null;b.saveError='';ptBuilderLoad(b).catch(ex=>toast(ex.message,true));await renderScope()};
 CHG['b-field']=()=>schedulePreview();
 
+// v59: pindah dari Grand ke Partial -> buang warna yang terkunci putaran dari pilihan
+function dropLocked(b){
+ for(const s of [b.scope,...b.teams.map(t=>t.scope)])for(const [cat,set] of s.cats){
+  if(!set||!b.stats.has(cat)||b.statsErrors?.has(cat))continue;
+  const ok=new Set(eligibleColors(b,cat));s.cats.set(cat,new Set([...set].filter(c=>ok.has(c))));
+ }
+}
 async function ensureStats(b,cats){
  const need=cats.filter(c=>!b.stats.has(c)||b.statsErrors?.has(c));
  const store=b.store,stats=b.stats;
@@ -927,7 +958,7 @@ async function ensureStats(b,cats){
 }
 // Set kosong dari null (belum dimuat) -> semua warna, dipanggil setelah stats tersedia
 function eligibleColors(b,cat){
- return (b.stats.get(cat)||[]).filter(x=>Number(x.eligible_count??0)>0).map(x=>x.color);
+ return (b.stats.get(cat)||[]).filter(x=>pickable(b,x)>0).map(x=>x.color);
 }
 function materialize(b,scope,cat){
  const set=scope.cats.get(cat);
@@ -941,20 +972,20 @@ function colorPanelHTML(owner,cat,set,list){
  if(b?.statsErrors?.has(cat))return `<div class="note warning">Data warna gagal dimuat: ${escapeHTML(b.statsErrors.get(cat))}. <button class="link-btn" data-act="b-color-retry" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}">Coba lagi</button></div>`;
  if(!list.length)return '<div class="color-panel small muted">Tidak ada item pada category ini.</div>';
  const count=set?set.size:0;
- const available=list.filter(x=>Number(x.eligible_count??0)>0);
- const head=`<div class="cp-head"><span class="small"><b>Warna ${escapeHTML(cat)}</b> — ${n(count)} dipilih · ${n(available.length)} bisa dijadwalkan</span>
-  <span class="cp-actions"><button class="link-btn" data-act="b-color-all" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}">Pilih yang bisa</button><button class="link-btn muted-link" data-act="b-color-clear" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}">Kosongkan</button></span></div>`;
+ const free=grandFree(b),available=list.filter(x=>pickable(b,x)>0);
+ const head=`<div class="cp-head"><span class="small"><b>Warna ${escapeHTML(cat)}</b> — ${n(count)} dipilih · ${n(available.length)} ${free?'warna':'bisa dijadwalkan'}</span>
+  <span class="cp-actions"><button class="link-btn" data-act="b-color-all" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}">${free?'Pilih semua':'Pilih yang bisa'}</button><button class="link-btn muted-link" data-act="b-color-clear" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}">Kosongkan</button></span></div>`;
  return `<div class="color-panel">${head}<div class="crow-grid">${list.map(x=>{
-   const elig=Number(x.eligible_count??0),total=Number(x.sku_count??0);
+   const elig=pickable(b,x),total=Number(x.sku_count??0);
    const locked=Math.max(0,total-elig),canSelect=elig>0;
    const checked=!!set&&set.has(x.color);
    const hex=colorHex(x.color),dk=isDarkHex(hex);
    const style=dk?`background:${hex};border-color:${hex}`:`background:linear-gradient(90deg,${hex}40,${hex}14);border-color:${hex}88`;
    const historyReview=Number(x.history_review_count??0),ratioGap=Number(x.ratio_gap_count??0);
-   const repeatReady=!!x.ready_next_round && elig>0;
+   const repeatReady=!free && !!x.ready_next_round && elig>0;
    const roundLabel=repeatReady?`<span class="crow-round" title="Rasio seluruh toko sudah memenuhi putaran sebelumnya; warna ini dapat SO ulang">Siap SO ulang · putaran ${n(x.next_round)}</span>`:'';
-   const note=roundLabel+(historyReview?`<span class="crow-review" title="Riwayat terarsip/belum dapat diverifikasi: audit sebelum mengubah rasio">Perlu verifikasi: ${n(historyReview)}</span>`:'')+(ratioGap?`<span class="crow-review crow-reconciled" title="Rasio tampil dikoreksi secara logis dari detail SO yang lengkap; data historis tidak diubah">Rekonsiliasi: ${n(ratioGap)}</span>`:'');
-   return `<label class="crow ${checked?'on':''} ${dk?'dk':''} ${canSelect?'':'crow-locked'}" style="${style}"><span class="crow-top"><input type="checkbox" data-change="b-color" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}" value="${escapeHTML(x.color)}" ${checked?'checked':''} ${canSelect?'':'disabled'} /><span class="cname">${escapeHTML(x.color)}</span></span><span class="crow-bot"><small>${n(elig)} bisa di-SO${locked>0?` · ${n(locked)} terkunci`:''}</small><em>${n(x.belum_count??0)} belum hitung fisik · ${n(x.sudah_count??0)} pernah SO${Number(x.skipped_count??0)>0?` · ${n(x.skipped_count)} dilewati`:''}</em>${note}</span></label>`
+   const note=free?'':roundLabel+(historyReview?`<span class="crow-review" title="Riwayat terarsip/belum dapat diverifikasi: audit sebelum mengubah rasio">Perlu verifikasi: ${n(historyReview)}</span>`:'')+(ratioGap?`<span class="crow-review crow-reconciled" title="Rasio tampil dikoreksi secara logis dari detail SO yang lengkap; data historis tidak diubah">Rekonsiliasi: ${n(ratioGap)}</span>`:'');
+   return `<label class="crow ${checked?'on':''} ${dk?'dk':''} ${canSelect?'':'crow-locked'}" style="${style}"><span class="crow-top"><input type="checkbox" data-change="b-color" data-owner="${escapeHTML(owner)}" data-cat="${escapeHTML(cat)}" value="${escapeHTML(x.color)}" ${checked?'checked':''} ${canSelect?'':'disabled'} /><span class="cname">${escapeHTML(x.color)}</span></span><span class="crow-bot"><small>${free?`${n(total)} item`:`${n(elig)} bisa di-SO`}${locked>0?` · ${n(locked)} terkunci`:''}</small><em>${n(x.belum_count??0)} belum hitung fisik · ${n(x.sudah_count??0)} pernah SO${Number(x.skipped_count??0)>0?` · ${n(x.skipped_count)} dilewati`:''}</em>${note}</span></label>`
  }).join('')}</div></div>`;
 }
 function catBlockHTML(b,owner,cat,scope){
@@ -1008,6 +1039,9 @@ async function renderScope(){
  if(!modes.some(m=>m[0]===b.scopeMode))b.scopeMode=modes[0][0];
  if(!b.catList){b.catList=await rpc('categories',{p_store:b.store})}
  if(state.builder!==b)return;
+ if(b.type==='GRAND')await g59Ready(b.store);
+ if(state.builder!==b)return;
+ const free=grandFree(b);
  const allScopes=[b.scope,...b.teams.map(t=>t.scope)];
  const cats=new Set(allScopes.flatMap(s=>[...s.cats.keys()]));
  await ensureStats(b,[...cats]);
@@ -1021,24 +1055,25 @@ async function renderScope(){
  }else if(b.scopeMode==='SCOPE'){
   body=`<div class="scope-box">
     <div class="scope-head"><b>Category & Warna</b>
-     <span class="cp-actions"><button class="link-btn" data-act="b-cat-all">Pilih otomatis yang belum SO</button><button class="link-btn muted-link" data-act="b-cat-clear">Kosongkan semua</button></span></div>
-    <p class="small muted">Centang category, lalu pilih warna satu per satu. Gunakan "Kosongkan" untuk mulai dari nol. Warna dengan item terbanyak tampil paling atas. Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.</p>
+     <span class="cp-actions"><button class="link-btn" data-act="b-cat-all">${free?'Pilih semua category':'Pilih otomatis yang belum SO'}</button><button class="link-btn muted-link" data-act="b-cat-clear">Kosongkan semua</button></span></div>
+    <p class="small muted">Centang category, lalu pilih warna satu per satu. Gunakan "Kosongkan" untuk mulai dari nol. Warna dengan item terbanyak tampil paling atas. ${free?'Grand SO: semua item bisa dipilih, termasuk yang sudah pernah SO.':'Hanya item pada rasio terendah seluruh toko yang bisa dipilih. Item yang sudah lebih dahulu SO tetap terkunci sampai seluruh item toko menyelesaikan putaran; rasio tidak direset.'}</p>
     <div class="small" id="catSum"></div>
     <div class="cat-grid">${catBlocksHTML(b,'main',b.scope)}</div>
     <div class="scope-head"><b>Item manual (opsional)</b></div>
     <div class="sku-cloud" id="bSkuChips"></div>
-    <input id="bSearch" class="input" value="${escapeHTML(b.skuQ)}" placeholder="Cari item yang belum menyelesaikan putaran, lalu Enter" data-change="b-search"/>
+    <input id="bSearch" class="input" value="${escapeHTML(b.skuQ)}" placeholder="${free?'Cari nama item, lalu Enter':'Cari item yang belum menyelesaikan putaran, lalu Enter'}" data-change="b-search"/>
     <div id="bSkuList" class="sku-list"></div>
     <div class="small muted">Item manual dipilih: <b id="bSkuCount">${b.scope.skus.size}</b></div>
    </div>`;
  }else{
   body=`<div class="scope-box">
-    <div class="scope-head"><b>Pembagian Tim / POS</b><span class="small muted">Setiap item masuk ke tim pertama yang category/warnanya cocok. Item di luar semua tim tidak di-SO.</span></div>
+    <div class="scope-head"><b>Pembagian Tim / POS</b><span class="small muted">Setiap item masuk ke tim pertama yang category/warnanya cocok. Item di luar semua tim tidak di-SO.${free?' Grand SO: semua item bisa dipilih, termasuk yang sudah pernah SO.':''}</span></div>
     <div class="teams">${teamCardsHTML(b)}</div>
     <button class="btn outline" data-act="b-team-add">+ Tambah Tim / POS</button>
    </div>`;
  }
  const snap=scrollSnap(box);
+ if(b.type==='GRAND'&&!free&&b.scopeMode!=='ALL')body='<div class="note warning">SQL 059 belum dijalankan di Supabase, jadi item yang sudah pernah SO masih terkunci di Grand SO.</div>'+body;
  box.innerHTML=modeSeg+body;
  scrollRestore(snap);
  if(b.scopeMode==='SCOPE'){drawSkuChips();updateCatSummary()}
@@ -1072,10 +1107,10 @@ CHG['b-sku']=el=>{const b=state.builder;if(!b)return;el.checked?b.scope.skus.add
 ACT['b-sku-del']=async el=>{const b=state.builder;if(!b)return;b.scope.skus.delete(el.dataset.sku);drawSkuChips();updateCatSummary();const cb=$$('#bSkuList input').find(x=>x.value===el.dataset.sku);if(cb)cb.checked=false;schedulePreview()};
 CHG['b-search']=async el=>{
  const b=state.builder;if(!b)return;b.skuQ=el.value.trim();
- const d=await rpc('sku_coverage',{p_store:b.store,p_filter:'DIPILIH',p_search:b.skuQ,p_offset:0,p_limit:50});
+ const d=await rpc('sku_coverage',{p_store:b.store,p_filter:grandFree(b)?'ALL':'DIPILIH',p_search:b.skuQ,p_offset:0,p_limit:50});
  if(d.version<40)throw Error('Migrasi pemilihan item belum aktif.');
  const box=$('#bSkuList');if(!box||state.builder!==b)return;
- box.innerHTML=(d.items||[]).map(x=>{const sel=b.scope.skus.has(x.sku);const dis=!x.eligible&&!sel;
+ box.innerHTML=(d.items||[]).map(x=>{const sel=b.scope.skus.has(x.sku);const dis=!grandFree(b)&&!x.eligible&&!sel;
    return `<label class="sku-row ${dis?'locked':''}"><input type="checkbox" data-change="b-sku" value="${escapeHTML(x.sku)}" ${sel?'checked':''} ${dis?'disabled':''}/><span class="sku-name-pick">${escapeHTML(x.name)}</span><span class="ratio ${x.ratio?'r1':'r0'}">${n(x.ratio)}x</span><em>${dis?'Terkunci':'Bisa'}</em></label>`}).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>';
 };
 CHG['b-team-name']=el=>{const b=state.builder;const t=b&&b.teams[Number(el.dataset.idx)];if(!t)return;t.name=el.value;schedulePreview()};
@@ -1092,10 +1127,10 @@ async function updatePreview(){
  let info={count:0,sample:[]},teamRes=null,err='';
  try{
   if(b.scopeMode==='TEAMS'){
-   teamRes=await rpc('teams_preview',{p_store:store,p_teams:teamsPayload(b)});
+   teamRes=await scopeCheck(b,store,null,teamsPayload(b));
    info={count:teamRes.count,sample:[]};
   }else if(b.scopeMode==='SCOPE'){
-   info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:ruleOf(b.scope,b.stats)});
+   info=await scopeCheck(b,store,ruleOf(b.scope,b.stats,b),null);
   }else if(b.type==='GRAND'){
    const g=await g51Rpc('grand_preview',{p_store:store,p_date:date||null,p_cycle:b.cycleId});
    if(g){b.grand=g;info={count:g.total,sample:[]}}
@@ -1115,9 +1150,9 @@ async function updatePreview(){
    ${gAll?grandPreviewHTML(b.grand):''}${b.type==='GRAND'&&!gAll&&b.scopeMode!=='ALL'?'<div class="note info small">Grand SO: saat Proses semua item yang cocok dengan pilihan ini dimasukkan, tidak dibatasi putaran atau Partial SO.</div>':''}
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
    ${err?`<div class="note warning">${escapeHTML(err)}</div>`:''}
-   ${!err&&Number(info.count)===0?'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
+   ${!err&&Number(info.count)===0?grandFree(b)?'<div class="note warning">Belum ada item yang dipilih. Centang category, lalu warnanya.</div>':'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
    ${info.sample?.length?`<div class="sku-cloud">${info.sample.map(s=>`<span class="sku-chip mono">${escapeHTML(s)}</span>`).join('')}${info.count>info.sample.length?`<span class="small muted">+${n(info.count-info.sample.length)} lainnya</span>`:''}</div>`:''}
-   ${gAll?'':`<div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>`}
+   ${gAll||grandFree(b)?'':`<div class="note info small"><b>Pilihan otomatis:</b> daftar item dibuat berdasarkan rasio terendah seluruh toko saat Preview/Create, dan diperiksa ulang saat Proses. Barang yang sudah lebih maju tidak dipilih sampai putaran sebelumnya selesai. Item yang dilewati dengan sah tetap dihitung untuk cakupan, bukan hitung fisik.</div>`}
    <div class="note info small">Stok sistem diambil saat SO dimulai (Proses). Jika inventory di-upload ulang, system ikut diperbarui sampai SO di-SUBMIT. Setelah SUBMIT, system dikunci dan hanya bisa diubah SPV/Admin di menu Validasi.</div>
  </div>`;
 }
@@ -1131,7 +1166,7 @@ ACT['b-save']=async()=>{
   for(const [cat,set] of sc.cats){
    const list=b.stats.get(cat)||[];
    if(b.statsErrors?.has(cat))throw Error(`Data category ${cat} gagal dimuat. Tutup dan buka ulang category.`);
-   if(list.length&&(!set||set.size===0))throw Error(`Category ${cat} belum punya warna yang bisa di-SO. Pilih warna eligible atau hapus category.`);
+   if(list.length&&(!set||set.size===0))throw Error(`Category ${cat} belum punya warna yang dipilih. Pilih minimal satu warna atau hapus category.`);
    const ok=new Set(eligibleColors(b,cat));
    if(set&&[...set].some(color=>!ok.has(color)))throw Error(`Category ${cat} masih memuat warna terkunci. Perbarui pilihan sebelum menyimpan.`);
   }
@@ -1141,7 +1176,7 @@ ACT['b-save']=async()=>{
   if(!p_rule.categories.length)throw Error('Inventory belum memiliki kategori untuk Partial otomatis. Pilih Category & Warna atau gunakan Grand SO.');
  }
  if(b.scopeMode==='SCOPE'){
-  const r=ruleOf(b.scope,b.stats);
+  const r=ruleOf(b.scope,b.stats,b);
   if(isEmptyRule(r))throw Error(b.type==='PARTIAL'?'Pilih minimal satu category, warna, atau item untuk Partial SO.':'Pilih category/warna, atau pilih Seluruh Item.');
   p_rule=r;
  }else if(b.scopeMode==='TEAMS'){
@@ -1155,19 +1190,21 @@ ACT['b-save']=async()=>{
  const statusEl=$('#bSaveStatus');if(statusEl)statusEl.textContent='Memeriksa item eligible...';
  try{
   const gAll=b.scopeMode==='ALL'&&b.type==='GRAND';
+  const gScope=!gAll&&grandFree(b); // v59
   const g=gAll?await g51Rpc('grand_preview',{p_store:store,p_date:date,p_cycle:b.cycleId}):null;
   const p=g?{count:g.total}:b.scopeMode==='TEAMS'
-    ?await rpc('teams_preview',{p_store:store,p_teams})
-    :await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:b.scopeMode==='ALL'?autoPendingRule(b):p_rule});
+    ?await scopeCheck(b,store,null,p_teams)
+    :await scopeCheck(b,store,b.scopeMode==='ALL'?autoPendingRule(b):p_rule,null);
   const count=Number(p?.count)||0;
   const gMsg=g?`\n\nSemua item: ${n(g.total)} (semua diisi toko, tanpa kaitan Partial SO)`:'';
-  if(count<1)throw Error('Jadwal belum dibuat: 0 item bisa di-SO pada pilihan ini. Buka Cakupan Item untuk memeriksa penguncian atau pilih warna/item lain.');
+  if(count<1)throw Error(gScope?'Jadwal belum dibuat: tidak ada item pada pilihan ini. Pilih warna/item lain.':'Jadwal belum dibuat: 0 item bisa di-SO pada pilihan ini. Buka Cakupan Item untuk memeriksa penguncian atau pilih warna/item lain.');
   if(b.mode==='create'){
    if(!confirm(`Buat jadwal ${b.type==='GRAND'?'Grand':'Partial'} SO untuk ${labelStore(store)} pada ${date} dengan ${n(count)} item?${gMsg}${ptLocked(ptTeams)?`\n\nKunci kolom:\n${ptText(ptTeams,'\n')}`:''}`)){
     if(statusEl)statusEl.textContent='Pembuatan dibatalkan.';return;
    }
    if(statusEl)statusEl.textContent='Menyimpan jadwal ke database...';
-   const out=await rpc('schedule_create',{p_store:store,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
+   const out=gScope?await rpc('grand_schedule_save',{p_cycle:null,p_store:store,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams})
+    :await rpc('schedule_create',{p_store:store,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    if(!out?.cycle_id||!(Number(out.scope_count)>0))throw Error('Server belum mengonfirmasi nomor/jumlah item jadwal. Periksa daftar sebelum mengulangi Create agar tidak duplikat.');
    await saveApprover(b,out.cycle_id);
    ptErr=await ptBuilderSave(b,out.cycle_id,ptTeams);
@@ -1176,7 +1213,8 @@ ACT['b-save']=async()=>{
    state.sch.store=store; // tampilkan toko tempat jadwal baru benar-benar tersimpan
    state.sch.justCreated={id:out.cycle_id,store,date};
   }else{
-   await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
+   if(gScope)await rpc('grand_schedule_save',{p_cycle:b.cycleId,p_store:store,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
+   else await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    await saveApprover(b,b.cycleId);
    ptErr=await ptBuilderSave(b,b.cycleId,ptTeams);
    state.sch.folders=state.sch.folders||{};state.sch.folders[store]=true;state.sch.store=store;
