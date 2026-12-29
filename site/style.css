@@ -1843,3 +1843,14 @@ button.acc-cell:hover{border-color:#fdba74}
 @media(max-width:1239px){#valTable{min-width:1000px}}
 @media(max-width:1439px){#valTable th:nth-child(8),#valTable td.st-cell{padding-left:6px;padding-right:6px}#valTable .st-line{gap:3px 4px}}
 #valTable thead th.num{padding-left:2px;overflow-wrap:normal;word-break:normal}
+/* v75: di layar lebar kolom angka dan Status berlebar tetap, sisanya untuk nama item dan Alasan */
+#valTable .st-line{justify-content:flex-start}
+#valTable .st-line .chip{min-width:61px}
+#valTable .st-cell .delta{margin-left:0;min-width:34px;text-align:left}
+#valTable .val-nilai{text-align:left}
+@media(min-width:1360px){
+ #valTable col.v-item{width:23%}#valTable col.v-system,#valTable col.v-total{width:70px}#valTable col.v-pos{width:84px}#valTable col.v-status{width:142px}#valTable col.v-reason{width:auto}
+ #valTable th:nth-child(8),#valTable td.st-cell{padding-left:14px;padding-right:8px}
+ #valTable .st-line{gap:3px 8px}#valTable .st-line .chip{min-width:68px}#valTable .st-cell .delta{min-width:38px}
+}
+@media(min-width:1600px){#valTable col.v-item{width:360px}}
