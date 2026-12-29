@@ -1765,8 +1765,7 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
  #countTable thead,#countTable colgroup{display:none}
  #countTable tbody tr[data-sku]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border-bottom:8px solid #f5f0ea;background:#fff}
  #countTable tbody tr[data-sku] td{display:block;padding:0;border:0;background:none;text-align:left}
- #countTable tbody tr[data-sku] td.nm,#countTable tbody tr[data-sku] td:nth-child(7){grid-column:1/-1}
- #countTable tbody tr[data-sku] td:nth-child(7){order:3}
+ #countTable tbody tr[data-sku] td.nm{grid-column:1/-1}
  #countTable td:nth-child(2)::before,#countTable td:nth-child(3)::before,#countTable td:nth-child(4)::before,#countTable td:nth-child(5)::before{display:block;margin-bottom:3px;font-size:12px;font-weight:600;color:var(--muted)}
  #countTable td:nth-child(2)::before{content:'Display'}
  #countTable td:nth-child(3)::before{content:'Reject'}
@@ -1808,3 +1807,12 @@ button.acc-cell:hover{border-color:#fdba74}
 .pt-none span{flex:1 1 260px}
 .pt-none .btn{flex:none}
 #acc69:empty{display:none}
+.not-sub{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0}
+.v-wait summary{cursor:pointer}.v-wait div{margin-top:4px}
+/* v72: alasan pindah ke Validasi SPV */
+.reason-all{display:grid;gap:8px;border-color:#fdba74}
+.reason-all h3{margin:0 0 2px}.reason-all p{margin:0}
+.reason-all .row{flex-wrap:wrap}.reason-all .grow{flex:1 1 240px}
+.reason-all label{display:inline-flex;align-items:center;gap:6px;min-height:32px}
+.reason-all label.hidden{display:none}
+@media(min-width:761px){#countTable col.c-item{width:34%}#countTable col.c-status{width:12%}#countTable col.c-pos{width:11.5%}#countTable col.c-total{width:8%}}

@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v070';
+export const APP_VERSION='20261229-v072';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','add_items','put_items','team_done','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','put_items','team_done','start','start_cycle','start_cycle_checked','submit','submit_free','reason_all','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -890,7 +890,7 @@ async function startScheduledSafely(cycleId,storeCode){
  // v51: Grand SO otomatis memasukkan semua item; item terkunci putaran tidak lagi dikeluarkan.
  const g=grandAllItems(row)?await g51Rpc('grand_preview',{p_store:d?.store_code||storeCode,p_date:row.planned_date||null,p_cycle:cycleId}).catch(()=>null):null;
  const message=g
-  ?`Mulai Grand SO?\n\nSemua item: ${n(g.total)}\nSemua item diisi toko (qty empat posisi + alasan), tidak dikaitkan dengan Partial SO.\n\nStok sistem diambil dari inventory saat ini.`
+  ?`Mulai Grand SO?\n\nSemua item: ${n(g.total)}\nSemua item diisi toko (qty empat posisi), tidak dikaitkan dengan Partial SO.\n\nStok sistem diambil dari inventory saat ini.`
   :row?.so_type==='GRAND'
   ?`Mulai Grand SO?\n\nSemua item yang cocok dengan cakupan jadwal dimasukkan (tidak dibatasi putaran atau Partial SO).\n\nStok sistem diambil dari inventory saat ini.`
   :removed
@@ -957,7 +957,7 @@ function grandPreviewHTML(g){
  if(!g)return '';
  return `<div class="g51-box">
   <div class="g51-stats"><div><small>Semua item</small><b>${n(g.total)}</b></div><div><small>Perlu dihitung toko</small><b>${n(g.total)}</b></div></div>
-  <div class="small muted">Grand SO bersih: semua item dihitung dan diisi alasan, tidak dikaitkan dengan Partial SO.${Number(g.overlap_count)?` ${n(g.overlap_count)} item juga sedang ada di SO lain yang berjalan; tetap dimasukkan ke Grand.`:''}</div>
+  <div class="small muted">Grand SO bersih: semua item dihitung, tidak dikaitkan dengan Partial SO.${Number(g.overlap_count)?` ${n(g.overlap_count)} item juga sedang ada di SO lain yang berjalan; tetap dimasukkan ke Grand.`:''}</div>
  </div>`;
 }
 // v52: Grand SO tidak lagi punya item "selesai otomatis dari Partial". Tidak ada permintaan tambahan.
@@ -1220,7 +1220,7 @@ async function renderScope(){
  const modeSeg=`<div class="field"><span>Cara SO *</span><div class="seg">${modes.map(([v,l])=>`<button class="${b.scopeMode===v?'on':''}" data-act="b-mode" data-v="${v}">${l}</button>`).join('')}</div></div>`;
  let body='';
  if(b.scopeMode==='ALL'){
-  if(b.type==='GRAND')body=`<div class="scope-box"><b>Otomatis: SEMUA item inventory toko</b><p class="small muted">Saat Proses, seluruh item inventory dimasukkan ke Grand SO. Grand SO berdiri sendiri: tidak dibatasi putaran, tidak dikurangi item Partial SO, dan tidak ada item yang selesai otomatis. Semua item diisi toko (qty empat posisi + alasan) dan menjadi acuan BA secara keseluruhan.</p></div>`;
+  if(b.type==='GRAND')body=`<div class="scope-box"><b>Otomatis: SEMUA item inventory toko</b><p class="small muted">Saat Proses, seluruh item inventory dimasukkan ke Grand SO. Grand SO berdiri sendiri: tidak dibatasi putaran, tidak dikurangi item Partial SO, dan tidak ada item yang selesai otomatis. Semua item diisi toko (qty empat posisi) dan menjadi acuan BA secara keseluruhan.</p></div>`;
   else body=`<div class="scope-box"><b>Otomatis: hanya item yang masih wajib SO pada putaran toko</b><p class="small muted">Item yang rasionya sudah lebih tinggi tidak dimasukkan ke jadwal selama masih ada item tertinggal di toko. Jika seluruh item telah menyelesaikan putaran, putaran berikutnya tersedia otomatis. Untuk memilih sebagian, buka Category &amp; Warna atau Bagi per Tim/POS.</p><p class="small muted">Stok sistem diambil saat SO dimulai (Proses) dan ikut diperbarui jika inventory di-upload ulang, sampai SO di-SUBMIT store. Setelah SUBMIT, system dikunci. Pilih Category & Warna atau Bagi per Tim / POS bila SO hanya sebagian.</p></div>`;
  }else if(b.scopeMode==='SCOPE'){
   body=`<div class="scope-box">
@@ -1520,7 +1520,7 @@ ACT['b-save']=async()=>{
  }
 };
 
-/* ---------- SO Counting: 4 posisi, total, status TALLY/SELISIH (system tidak ditampilkan), alasan wajib saat selisih ---------- */
+/* ---------- SO Counting: 4 posisi, total, status TALLY/SELISIH (system tidak ditampilkan). v72: alasan selisih diisi di Validasi SPV ---------- */
 async function showCount(){
  const c=state.count;
  if(state.me.role==='store'){
@@ -1650,7 +1650,7 @@ async function loadCount(cid){
  const keepUp=$('#upPanel');
  const back=state.me.role!=='store'?`<div class="crumb"><button class="btn ghost" data-act="count-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store))}</span></div>`:'';
  const kTeams=ptKTeams(pt,data.teams),tview=teamView(q);
- const options=(tview?[['ALL','Semua Item'],['EMPTY','Belum diisi tim ini'],['PART','Sebagian kolom tim ini'],['DONE','Kolom tim ini lengkap'],...(grandSO?[['NEED','Selisih belum beralasan']]:[]),['SELISIH','Status Selisih'],['TALLY','Status Tally']]:[['ALL','Semua Item'],...(grandSO&&g61State!==false?[['EMPTY','Belum diisi sama sekali'],['NEED','Selisih belum beralasan']]:[]),['PENDING',grandSO?'Masih ada kolom kosong':'Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']]).map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
+ const options=(tview?[['ALL','Semua Item'],['EMPTY','Belum diisi tim ini'],['PART','Sebagian kolom tim ini'],['DONE','Kolom tim ini lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']]:[['ALL','Semua Item'],...(grandSO&&g61State!==false?[['EMPTY','Belum diisi sama sekali']]:[]),['PENDING',grandSO?'Masih ada kolom kosong':'Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']]).map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
  const teams=data.teams||[];
  const teamSel=teams.length||kTeams.length?`<select id="countTeam" class="input" data-change="count-team" title="Tim / POS perangkat ini (tersimpan di perangkat)"><option value="">Semua Tim / POS</option>${teams.map(t=>`<option value="${escapeHTML(t)}" ${t===q.team?'selected':''}>${escapeHTML(t)}</option>`).join('')}${kTeams.map(t=>`<option value="K:${escapeHTML(t.name)}" ${'K:'+t.name===q.team?'selected':''}>${escapeHTML(t.name)} · kolom ${escapeHTML(POS.filter(([k])=>t.pos.includes(k)).map(x=>x[1]).join(', '))}</option>`).join('')}</select>`:'';
  const locked=ptLocked(pt?.teams),pic=locked?ptPic(id):'';
@@ -1659,11 +1659,12 @@ async function loadCount(cid){
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
  $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit,data,marks)}<div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${data.status==='COUNTING'&&nb63State!==false?btn('＋ Barang baru','nb-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
+  ${edit&&grand&&allTeamsDone([...teams.map(t=>'T:'+t),...kTeams.map(t=>'K:'+t.name)],marks)?notSubmittedHTML(btn('Submit Counting','count-submit','primary')):''}
   ${edit&&grand&&g61State!==false?'<div class="note info small"><b>Isi yang ada barangnya saja.</b> Tidak perlu mengetik 0. Kolom yang kosong dihitung 0 saat Submit.</div>':''}
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
-  <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-reason"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>${grand?'Alasan / Keterangan':'Alasan (wajib jika selisih)'}</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="8" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
+  <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="7" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?q.offset+1:0)}–${n(Math.min(q.offset+50,data.total_filtered))} dari ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','count-prev','outline')}${btn('Berikutnya →','count-next','outline')}</div></div>
-  <div class="footerhint">Input tersimpan otomatis per kolom: hanya angka yang diketik di perangkat ini yang dikirim, jadi beberapa perangkat (POS) bisa menghitung bersamaan tanpa saling menimpa. ${locked?'Kolom terkunci sesuai pembagian tim/PIC di atas. Kolom tim lain hanya bisa dibaca.':mine?`Perangkat ini mengisi posisi <b>${escapeHTML(POS.find(([k])=>k===mine)[1])}</b>.`:'Pilih <b>Posisi saya</b> bila tiap perangkat menghitung satu posisi.'} Tekan Submit Counting untuk mengirim semua hasil ke validasi SPV.</div>
+  <div class="footerhint">Input tersimpan otomatis per kolom: hanya angka yang diketik di perangkat ini yang dikirim, jadi beberapa perangkat (POS) bisa menghitung bersamaan tanpa saling menimpa. ${locked?'Kolom terkunci sesuai pembagian tim/PIC di atas. Kolom tim lain hanya bisa dibaca.':mine?`Perangkat ini mengisi posisi <b>${escapeHTML(POS.find(([k])=>k===mine)[1])}</b>.`:'Pilih <b>Posisi saya</b> bila tiap perangkat menghitung satu posisi.'} Tekan Submit Counting untuk mengirim semua hasil ke validasi SPV. Alasan selisih diisi SPV saat validasi.</div>
  </div>`;
  const slot=$('#upSlot');
  if(slot){if(keepUp)slot.replaceWith(keepUp);else slot.outerHTML=uploadPanelHTML(s)}
@@ -1689,16 +1690,15 @@ function statusCell(status,reason){
 const POS_KEY='tsiSO_pos';
 const myPos=()=>{try{const v=localStorage.getItem(POS_KEY)||'';return POS.some(([k])=>k===v)?v:''}catch(e){return ''}};
 const isGrandCount=()=>state.count.data?.so_type==='GRAND'||(state.count.cycles||[]).find(r=>r.id===state.count.data?.cycle_id)?.so_type==='GRAND';
+const countStatus=st=>statusCell(st,'-'); // toko tidak diminta alasan
 function countRowHTML(x,edit){
- const needsReason=x.status==='SELISIH'&&!(x.reason||'').trim();
  const locked=ptLocked(),pic=locked?ptPic(state.count.data?.cycle_id):'',old=locked?'':myPos();
  const isMine=k=>locked?ptMine(k,pic):old===k,allow=k=>locked?ptCan(k,pic):(!old||old===k);
  return `<tr data-sku="${escapeHTML(x.sku)}">
-  <td class="nm"><div class="nm-sub">${nameBadge(x.name,x.category)}${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:''}</div></td>
+  <td class="nm"><div class="nm-sub">${nameBadge(x.name,x.category)}${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:''}</div><input type="hidden" class="noteval" value="${escapeHTML(x.reason||'')}"/></td>
   ${POS.map(([k,l])=>{const ok=allow(k),can=edit&&ok;return `<td class="${isMine(k)?'pos-mine':ok?'':'pos-other'}"><div class="pos-wrap"><input class="input count-num pos" data-change="count-row" data-pos="${k}" type="number" min="0" step="1" inputmode="numeric" aria-label="${l}" ${can?'':'disabled'} ${ok?'':`title="${escapeHTML(locked?'Dipegang '+ptOwners(k).join(', '):'Diisi perangkat '+l)}"`} value="${x[k]??''}"/>${can?`<button class="calc-btn" data-act="calc-open" data-label="${escapeHTML(l)}" title="Kalkulator ${l}">🧮</button>`:''}</div></td>`}).join('')}
   <td class="num total">${x.total==null?'—':n(x.total)}</td>
-  <td><input class="input noteval ${needsReason?'needs-reason':''}" data-change="count-row" maxlength="500" placeholder="${isGrandCount()?'Alasan / keterangan':'Alasan (wajib jika selisih)'}" ${edit?'':'disabled'} value="${escapeHTML(x.reason||'')}"/></td>
-  <td class="st-cell">${statusCell(x.status,x.reason)}</td></tr>`;
+  <td class="st-cell">${countStatus(x.status)}</td></tr>`;
 }
 CHG['count-team']=async el=>{const q=state.count;q.team=el.value;q.offset=0;try{localStorage.setItem('tsiSO_team_'+(q.data?.cycle_id||''),el.value)}catch(e){}await loadCount()};
 CHG['count-filter-chg']=async el=>{const q=state.count;q.filter=el.value;q.offset=0;await loadCount()};
@@ -1745,8 +1745,7 @@ function rowVals(tr,opts={}){
 }
 function paintRow(tr,status,total,reason){
  tr.querySelector('.total').textContent=total==null?'—':n(total);
- const sc=tr.querySelector('.st-cell');if(sc)sc.innerHTML=statusCell(status,reason);
- tr.querySelector('.noteval').classList.toggle('needs-reason',status==='SELISIH'&&!String(reason||'').trim());
+ const sc=tr.querySelector('.st-cell');if(sc)sc.innerHTML=countStatus(status);
  setRepeatVisible(tr,status);
 }
 // Tulis nilai server ke kolom yang tidak sedang diketik dan tidak punya ketikan yang belum tersimpan.
@@ -1966,7 +1965,20 @@ async function saveCountPage(){
  await rpc('save_counts',{p_cycle:d.cycle_id,p_rows:rows.map(v=>({sku:v.sku,display:v.display,reject:v.reject,rak_utama:v.rak_utama,rak_cadangan:v.rak_cadangan,reason:v.reason}))});
  clearCountDraft(d.cycle_id,rows.map(v=>v.sku));return rows.length;
 }
+/* v71: Submit yang ditolak tampil sebagai jendela yang tetap terbuka, bukan hanya pesan singkat.
+   "Tandai selesai" per tim bukan Submit, jadi SO yang semua timnya selesai diberi pengingat. */
 ACT['count-submit']=async()=>{
+ $('#subFail')?.remove();
+ try{await countSubmit()}
+ catch(ex){
+  const down=netDown(ex);
+  nbModal('subFail',down?'Status Submit belum pasti':'SO BELUM ter-Submit',down?'Periksa status SO ini setelah internet kembali.':'SO ini belum masuk ke Validasi SPV.',`<div class="note warning"><b>${escapeHTML(down?'Koneksi terputus saat mengirim Submit.':ex.message)}</b></div><p class="small">${down?'Buka lagi SO ini. Bila statusnya masih Counting, tekan Submit Counting lagi.':'Angka yang sudah diisi tetap tersimpan. Selesaikan penyebab di atas, lalu tekan Submit Counting lagi.'}</p>`);
+ }
+};
+const allTeamsDone=(keys,marks)=>keys.length>0&&keys.every(k=>marks?.[k]?.valid);
+const notSubmittedHTML=b=>`<div class="note warning not-sub" role="status"><span><b>Semua tim sudah selesai, tetapi SO ini BELUM di-Submit.</b> SO baru masuk ke Validasi SPV setelah tombol Submit Counting ditekan.</span>${b}</div>`;
+const SQL72='Submit tanpa alasan belum aktif di server. Admin perlu menjalankan SQL 202612290072_alasan_di_validasi.sql di Supabase, lalu Submit lagi.';
+async function countSubmit(){
  await saveCountPage();const cid=state.count.data.cycle_id;
  // v60: hitungan dari halaman lain yang belum terkirim harus masuk dulu, tidak boleh hilang saat Submit.
  if(savePosAvailable&&countRowsAvailable&&draftPending(cid)){
@@ -1983,8 +1995,11 @@ ACT['count-submit']=async()=>{
  const [all,pend]=await Promise.all([rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'ALL'}),rpc('count_page',{p_cycle:cid,p_offset:0,p_limit:1,p_search:'',p_filter:'PENDING'})]);
  const total=all.total_filtered,pending=pend.total_filtered;
  if(pending>0){const miss=await ptMissing(cid);throw Error(`${n(pending)} item belum lengkap. ${miss?'Belum terisi: '+miss+'.':'Isi keempat posisi semua item sebelum submit.'}${isGrandCount()?' Agar kolom kosong otomatis dihitung 0, Admin perlu menjalankan SQL 061.':''}`)}
- if(!confirm(`Ringkasan counting:\n• Total Item: ${n(total)}\n• Lengkap: ${n(total)}\n\nItem berstatus Selisih wajib sudah berisi alasan. Setelah submit, counting dikunci. Lanjutkan?`))return;
- await rpc('submit',{p_cycle:cid});await countSubmitted(cid);
+ if(!confirm(`Ringkasan counting:\n• Total Item: ${n(total)}\n• Lengkap: ${n(total)}\n\nAlasan selisih diisi SPV saat validasi. Setelah submit, counting dikunci. Lanjutkan?`))return;
+ try{await rpc('submit_free',{p_cycle:cid})}
+ catch(ex){if(!rpcMissing(ex,'submit_free'))throw ex;state.online=true;
+  try{await rpc('submit',{p_cycle:cid})}catch(e){throw /alasan/i.test(e.message)?Error(SQL72):e}}
+ await countSubmitted(cid);
 };
 async function countSubmitted(cid){
  clearCountDraft(cid,Object.keys(readCountDraft(cid)));
@@ -2067,10 +2082,7 @@ async function g61Submit(cid){
   return true;
  }
  const out=await g61Rpc('grand_submit',{p_cycle:cid});if(!out)return false;
- if(out.status==='PERLU_ALASAN'){
-  Object.assign(q,{filter:'NEED',search:'',team:'',offset:0});await loadCount();
-  throw Error(`Belum terkirim: ${n(out.count)} item yang sudah dihitung selisih dan belum ada alasannya. Isi alasannya pada daftar ini, lalu Submit lagi.`);
- }
+ if(out.status==='PERLU_ALASAN')throw Error(SQL72);
  await countSubmitted(cid);return true;
 }
 ACT['count-prev']=async()=>{const q=state.count;if(q.offset===0)return;q.offset=Math.max(0,q.offset-50);await loadCount()};
@@ -2254,7 +2266,7 @@ async function showValidation(){
  if(v.open)return loadValidation();
  const all=assignNo(await listSO({open:true}));
  // Hanya SO yang menunggu validasi. SO APPROVED dipindah ke menu Export & Pembersihan.
- v.rows=all.filter(r=>r.status==='SUBMITTED');
+ v.rows=all.filter(r=>r.status==='SUBMITTED');v.wait=all.filter(r=>['COUNTING','RECOUNT'].includes(r.status));
  v.acc={};
  $('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
  <div class="card">
@@ -2264,7 +2276,7 @@ async function showValidation(){
    <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select></div>
   <div class="bulkbar"><button class="btn outline" data-act="val-sel-all">Pilih semua</button><button class="btn outline" data-act="val-sel-none">Kosongkan</button>
    <button class="btn dark" data-act="val-csv-sel">⤓ Export CSV terpilih (draft)</button><span class="muted small" id="valSelCount">${n((state.validation.sel||new Set()).size)} dipilih</span></div>
-  <div id="acc69"></div><div id="vBody"></div>
+  <div id="acc69"></div><div id="vWait"></div><div id="vBody"></div>
  </div>`;
  drawValRows();
  accFill(v.rows.map(r=>r.id),v.acc);
@@ -2275,11 +2287,13 @@ function drawValRows(){
  const v=state.validation;v.sel=v.sel||new Set();
  const rows=valFiltered();
  const body=$('#vBody');if(!body)return;
+ const q=(v.listQ||'').trim().toLowerCase(),wait=byTypeTab('val',v.wait||[]).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
+ const w=$('#vWait');if(w)w.innerHTML=wait.length?`<details class="note info small v-wait"><summary><b>${n(wait.length)} ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO belum di-Submit toko</b>, jadi belum bisa divalidasi</summary>${wait.slice(0,30).map(r=>`<div><b>${escapeHTML(r.store_name)}</b> · <span class="mono">${escapeHTML(r.no)}</span> · ${CYC_LAB[r.status]}</div>`).join('')}${wait.length>30?`<div>dan ${n(wait.length-30)} SO lain</div>`:''}</details>`:'';
  const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><br><small class="muted">${n(r.variance||0)} variance</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
  body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
 }
 CHG['v-status']=el=>{state.validation.status=el.value;drawValRows()};
-ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.accQ=null;v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
+ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.accQ=null;v.reasonText='';v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
 ACT['val-back']=async()=>{state.validation.open=false;state.validation.data=null;await render()};
 // Export CSV draft dari Validasi: SO yang masih SUBMITTED (belum approved). Tidak menandai SO sebagai sudah diexport.
 const valSelItems=()=>{const v=state.validation;const items=v.rows.filter(r=>v.sel.has(r.id)&&r.status==='SUBMITTED').map(exportItem);if(!items.length)throw Error('Pilih minimal satu SO yang sedang validasi.');return items};
@@ -2288,6 +2302,25 @@ ACT['val-sel-all']=()=>{const v=state.validation;v.sel=new Set(valFiltered().map
 ACT['val-sel-none']=()=>{state.validation.sel=new Set();drawValRows()};
 CHG['val-chk']=el=>{const v=state.validation;v.sel=v.sel||new Set();el.checked?v.sel.add(el.value):v.sel.delete(el.value);updateValSelCount()};
 ACT['val-csv-sel']=async()=>{const items=valSelItems();const k=await exportCombined(items,{draft:true});toast(`CSV draft diunduh: ${n(items.length)} SO, ${n(k)} baris.`)};
+/* v72: satu alasan untuk semua item selisih. Alasan per item tetap bisa diubah di tabel. */
+const REASON_PRESETS=['Salah hitung','Belum input penjualan','Belum input barang masuk / transfer','Barang hilang','Salah input warna / ukuran','Barang rusak / reject belum dicatat'];
+function reasonAllHTML(sum,v){
+ const none=Math.max(0,(sum.blocking_skus||0)-(sum.missing_skus||0)),q=v.search?` yang cocok dengan pencarian "${escapeHTML(v.search)}"`:'';
+ return `<section class="card reason-all"><div><h3>Satu alasan untuk semua selisih</h3><p class="small muted">${none?`<b class="acc-low">${n(none)} item selisih belum ada alasannya.</b> Isi sekali di sini, atau satu per satu di tabel.`:'Semua item selisih sudah ada alasannya. Alasan per item tetap bisa diubah di tabel.'}</p></div>
+  <div class="row"><input id="reasonAll" class="input grow" list="reasonList" maxlength="500" placeholder="Tulis atau pilih alasan" value="${escapeHTML(v.reasonText||'')}"/><datalist id="reasonList">${REASON_PRESETS.map(x=>`<option value="${x}"></option>`).join('')}</datalist>${btn('Isi semua selisih','val-reason-all','primary')}</div>
+  <div class="row small"><label><input type="checkbox" id="reasonReplace" ${none?'':'checked'}/> Ganti juga alasan yang sudah ada</label><label id="reasonRepeatWrap" class="hidden"><input type="checkbox" id="reasonRepeat" checked/> Isi juga Catatan Selisih Berulang yang kosong</label>${q?`<span class="muted">Hanya untuk item${q}.</span>`:''}</div></section>`;
+}
+ACT['val-reason-all']=async()=>{
+ const v=state.validation,note=$('#reasonAll').value.trim(),replace=$('#reasonReplace').checked,wrap=$('#reasonRepeatWrap'),repeat=!!wrap&&!wrap.classList.contains('hidden')&&$('#reasonRepeat').checked;
+ v.reasonText=note;
+ if(note.length<5)throw Error('Alasan minimal 5 karakter.');
+ if(!confirm(`Isi alasan ini ke semua item selisih${replace?', termasuk yang sudah ada alasannya':' yang belum ada alasannya'}${v.search?` dan cocok dengan "${v.search}"`:''}?\n\n"${note}"`))return;
+ let out;
+ try{out=await rpc('reason_all',{p_cycle:v.data.cycle_id,p_note:note,p_replace:replace,p_search:v.search||'',p_repeat:repeat})}
+ catch(ex){if(rpcMissing(ex,'reason_all')){state.online=true;throw Error('Jalankan SQL 202612290072_alasan_di_validasi.sql di Supabase dulu.')}throw ex}
+ v.reasonText='';toast(out.item||out.catatan_berulang?`Alasan diisi ke ${n(out.item)} item${out.catatan_berulang?`, catatan berulang ${n(out.catatan_berulang)} item`:''}.`:'Tidak ada item yang perlu diisi.');
+ await loadValidation();
+};
 async function loadValidation(){
  if(!canManage())throw Error('Validasi hanya untuk SPV/Admin.');
  const v=state.validation;
@@ -2314,6 +2347,7 @@ async function loadValidation(){
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),'pcs selisih dibanding stok sistem')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
  ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
+ ${editable&&variance>0?reasonAllHTML(sum,v):''}
  ${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
  <div id="valRepeatBanner"></div>
  <div class="card">
@@ -2390,9 +2424,9 @@ function repeatRowHTML(sku,info,cols,editable,kind){
    <span class="small">Item ini sudah <b>${n(info.count)}×</b> selisih pada SO sebelumnya. Terakhir: <b>${fmtDate(last)}</b> · PIC <b>${escapeHTML(first.pic||'—')}</b> · selisih <b>${repeatSigned(first.diff)}</b>${first.reason?` · alasan: ${escapeHTML(first.reason)}`:''}</span>
    <button class="btn ghost small" data-act="repeat-toggle">Lihat riwayat</button></div>
   <div class="repeat-hist hidden">${repeatHistHTML(info.history)}</div>
-  <label class="repeat-note-lbl">Catatan Selisih Berulang <small class="muted">(kenapa bisa selisih lagi? wajib sebelum Approve)</small>
+  ${kind==='count'?'':`<label class="repeat-note-lbl">Catatan Selisih Berulang <small class="muted">(kenapa bisa selisih lagi? wajib sebelum Approve)</small>
    <input class="input repeat-note ${String(info.note||'').trim()?'':'needs-reason'}" data-change="repeat-note" data-kind="${kind}" maxlength="500" placeholder="Contoh: barang pindah lokasi ke rak cadangan & belum discan, sama seperti SO sebelumnya" value="${escapeHTML(info.note||'')}" ${editable?'':'disabled'}/></label>
-  <small class="muted repeat-meta">${repeatNoteMeta(info)}</small>
+  <small class="muted repeat-meta">${repeatNoteMeta(info)}</small>`}
  </div></td></tr>`;
 }
 function setRepeatVisible(tr,status){
@@ -2434,6 +2468,7 @@ async function decorateValRepeat(data){
   if(!res||state.validation.data!==data)return;
   state.validation.repeat=res;
   const box=$('#valRepeatBanner');if(box)box.innerHTML=valRepeatBannerHTML(res);
+  $('#reasonRepeatWrap')?.classList.toggle('hidden',!(res.items||[]).some(i=>!String(i.note||'').trim()));
   const editable=data.status==='SUBMITTED'||data.status==='APPROVED';
   for(const it of res.items||[]){
    const tr=rowBySku('#valTable',it.sku);if(!tr||tr.nextElementSibling?.classList.contains('repeat-row'))continue;
@@ -3203,7 +3238,7 @@ async function showGrandCov({live=false}={}){
  const s=d.summary,team=d.teams.find(t=>t.key===g.team),run=d.status!=='SCHEDULED',done=d.total-d.kosong,p=allFin?100:gcovPct(done,d.total);
  const cnt={...s,LUAR:d.luar},s0={PART:d.total-d.kosong-d.lengkap};
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
- const more=['TALLY',...(acc?['TUNGGU']:[]),'NEED',...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
+ const more=['TALLY',...(acc?['TUNGGU']:[]),...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
  const num=(l,v,sub,cls='')=>`<div class="gcov-num ${cls}"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
  const luarBtn=Number(d.luar)>0&&nb64State!==false?`<button class="link-btn" data-act="nb-open" data-id="${escapeHTML(g.cycle)}">Lihat${['SCHEDULED','COUNTING'].includes(d.status)?' &amp; tambahkan':''}</button>`:'';
  const qty=x=>{const f=POS.filter(([k])=>x[k]!=null&&Number(x[k])!==0).map(([k,l])=>`${l} <b>${n(x[k])}</b>`);return f.join(' · ')||(POS.some(([k])=>x[k]!=null)?'0':'—')};
@@ -3214,6 +3249,7 @@ async function showGrandCov({live=false}={}){
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card">
   <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
+  ${canMark&&allFin?notSubmittedHTML(btn('Buka Counting','count-open','primary',{store:c.store,cycle:g.cycle})):''}
   ${run&&grand?accHTML(acc,d):''}
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
   <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,fin:allFin,posFin,acc:acc?.semua},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
