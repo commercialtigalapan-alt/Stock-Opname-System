@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v067';
+export const APP_VERSION='20261229-v069';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -515,13 +515,36 @@ function accuracyOf(k){
  return{sku,qty,val};
 }
 const accOf=r=>accuracyOf(r);
+/* ---------- v69: setiap akurasi ditampilkan by SKU dan by QTY ---------- */
+const L_SKU='Akurasi by SKU',L_QTY='Akurasi by QTY';
+const PA=v=>v==null?'—':P(v<1?Math.min(v,.999):1); // 100% hanya bila benar-benar tanpa selisih
+const accCell=v=>`<td class="num">${PA(v)}${barHTML(v)}</td>`;
+let g69State=null; // false = SQL 069 belum dijalankan
+// {id:{sku,qty}} untuk beberapa SO. Tanpa SQL 069 hasilnya kosong dan by QTY tampil "—".
+async function accSQ(ids){
+ const o={};if(g69State===false)return o;
+ for(let i=0;i<ids.length;i+=200){
+  try{Object.entries(await rpc('accuracy_sq',{p_cycles:ids.slice(i,i+200)})).forEach(([k,v])=>o[k]={sku:v.dinilai?v.tally/v.dinilai:null,qty:v.qty});g69State=true}
+  catch(ex){if(!rpcMissing(ex,'accuracy_sq'))throw ex;g69State=false;state.online=true;return o}
+ }
+ return o;
+}
+const accQHTML=(id,q)=>`<b data-accq="${id}">${q===undefined&&g69State!==false?'…':PA(q)}</b>`;
+async function accFill(ids,keep){
+ if(!ids.length)return;
+ let o={};try{o=await accSQ(ids)}catch(ex){console.warn('accuracy_sq',ex?.message)}
+ if(keep)ids.forEach(id=>keep[id]=o[id]?.qty??null);
+ $$('[data-accq]').forEach(el=>{if(ids.includes(el.dataset.accq))el.textContent=PA(o[el.dataset.accq]?.qty)});
+ const note=$('#acc69');if(note)note.innerHTML=sql69Note();
+}
+const sql69Note=()=>g69State===false&&canManage()?'<div class="note warning small">Akurasi by QTY belum aktif di sini. Jalankan SQL <b>202612290069_akurasi_sku_qty.sql</b> di Supabase, lalu Refresh.</div>':'';
 function gridStyle(n){return `style="--n:${Math.min(Math.max(n,1),4)}"`}
 function storeCard(s){const pv=s.total?Math.round(100*s.done/s.total):0;
  return `<div class="store-card st-${escapeHTML(s.status||'NONE').replace(/\s+/g,'_')}"><div class="sc-head"><div><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(s.code)} • ${escapeHTML(s.area||'')}</small></div>${chip(s.status,s.status==='BELUM SO'?'BELUM SO':undefined)}</div>
  <div class="sc-line"><span>${n(s.done)} / ${n(s.total)} item selesai (SO berjalan)</span><b>${pv}%</b></div><div class="bar"><span style="width:${pv}%"></span></div></div>`;
 }
 function analyticsRows(rows){
- return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td><td class="num">${P(a.sku)}${barHTML(a.sku)}</td><td class="num">${P(a.qty)}</td><td class="num">${P(a.val)}</td><td class="num">${signed(r.net_qty_diff)}</td><td class="num">${rp(r.abs_value)}</td></tr>`}).join('');
+ return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td>${accCell(a.sku)}${accCell(a.qty)}<td class="num">${PA(a.val)}</td><td class="num">${signed(r.net_qty_diff)}</td><td class="num">${rp(r.abs_value)}</td></tr>`}).join('');
 }
 function barHTML(v){const x=v===null||v===undefined?0:Math.round(v*100);return `<div class="bar mini-bar"><span style="width:${x}%"></span></div>`}
 function areaRows(rows){
@@ -561,8 +584,8 @@ function hbarTrendHTML(series,bl){
   const dTxt=dl==null?'—':(dl>0.05?'▲ +':dl<-0.05?'▼ ':'● ')+(dl<-0.05||dl>0.05?dl.toFixed(1):'0.0')+' pp';
   const dCls=dl==null?'':dl>0.05?'up':dl<-0.05?'down':'';
   const poly=pts.map(([i,v])=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  const spark=`<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${pts.length>1?`<polyline points="${poly}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:''}${pts.map(([i,v])=>`<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" fill="${s.color}"><title>${escapeHTML(bl[i])}: ${P(v)}</title></circle>`).join('')}</svg>`;
-  return `<div class="trow"><span class="tl" title="${escapeHTML(s.name)}"><i style="background:${s.color}"></i>${escapeHTML(s.name)}</span><div class="ttrack"><span class="tfill ${last>=.95?'ok':last>=.85?'warn':'bad'}" style="width:${(pos(last)*100).toFixed(1)}%"></span></div><b class="num">${P(last)}</b><span class="num tdelta ${dCls}">${dTxt}</span>${spark}</div>`;
+  const spark=`<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${pts.length>1?`<polyline points="${poly}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:''}${pts.map(([i,v])=>`<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.6" fill="${s.color}"><title>${escapeHTML(bl[i])}: ${PA(v)}</title></circle>`).join('')}</svg>`;
+  return `<div class="trow"><span class="tl" title="${escapeHTML(s.name)}"><i style="background:${s.color}"></i>${escapeHTML(s.name)}</span><div class="ttrack"><span class="tfill ${last>=.95?'ok':last>=.85?'warn':'bad'}" style="width:${(pos(last)*100).toFixed(1)}%"></span></div><b class="num">${PA(last)}</b><span class="num tdelta ${dCls}">${dTxt}</span>${spark}</div>`;
  }).join('');
  return `<div class="trend-rows">${head}${rows}</div>`;
 }
@@ -573,11 +596,11 @@ function chartTabHTML(d,rows,trend){
  const tr=trend.filter(r=>codes.has(r.store_code));
  const buckets=[...new Set(tr.map(r=>r.bucket))].sort();
  const bl=buckets.map(b=>bucketLabel(b,d.bucket||'week'));
- // 1) Tren akurasi Item per toko: semua toko tampil, tanpa garis gabungan
+ // 1) Tren akurasi per toko, by SKU dan by QTY: semua toko tampil, tanpa garis gabungan
  const stores=rows.filter(r=>tr.some(x=>x.store_code===r.code)).map(r=>r.code);
- const series=stores.map((code,i)=>({name:names.get(code),color:CHART_COLORS[i%CHART_COLORS.length],
-  values:buckets.map(b=>{const x=tr.find(t=>t.store_code===code&&t.bucket===b);return x&&x.appr_total>0?x.appr_tally/x.appr_total:null})}));
- const trendHTML=buckets.length?hbarTrendHTML(series,bl):'<div class="empty">Belum ada SO APPROVED pada periode ini.</div>';
+ const series=f=>stores.map((code,i)=>({name:names.get(code),color:CHART_COLORS[i%CHART_COLORS.length],
+  values:buckets.map(b=>{const x=tr.find(t=>t.store_code===code&&t.bucket===b);return x?accuracyOf(x)[f]:null})}));
+ const trendCard=(f,label,rule)=>`<div class="card chart-card chart-wide"><div class="card-head"><div><h3>Tren ${label} per Toko</h3><p class="muted small">${rule} Batang = periode terakhir: hijau ≥ 95%, kuning ≥ 85%, merah &lt; 85%. Garis kecil = tren per periode, Δ = selisih dibanding periode sebelumnya.</p></div></div>${buckets.length?hbarTrendHTML(series(f),bl):'<div class="empty">Belum ada SO APPROVED pada periode ini.</div>'}</div>`;
  // 2) Volume SO approved per periode
  const vol=buckets.map(b=>tr.filter(t=>t.bucket===b).reduce((s,x)=>s+x.so_approved,0));
  const vmax=Math.max(1,...vol);
@@ -587,7 +610,8 @@ function chartTabHTML(d,rows,trend){
  const vmax2=Math.max(1,...vals.map(x=>Math.max(x.m,x.s)));
  const valHTML=vals.length?vals.map(x=>`<div class="hbar-pair"><span class="hbar-l" title="${escapeHTML(x.name)}">${escapeHTML(x.name)}</span><div><div class="hbar-t"><span class="hbar-f miss" style="width:${(x.m/vmax2*100).toFixed(1)}%"></span></div><div class="hbar-t"><span class="hbar-f sur" style="width:${(x.s/vmax2*100).toFixed(1)}%"></span></div></div><small class="num">${rp(-x.m)}<br>${rp(x.s,true)}</small></div>`).join('')+'<div class="legend"><span><i style="background:#dc2626"></i>Kekurangan</span><span><i style="background:#16a34a"></i>Kelebihan</span></div>':'<div class="empty">Tidak ada nilai selisih pada periode ini.</div>';
  return `<div class="chart-grid">
-  <div class="card chart-card chart-wide"><div class="card-head"><div><h3>Tren Akurasi Item per Toko</h3><p class="muted small">Batang = akurasi Item periode terakhir: hijau ≥ 95%, kuning ≥ 85%, merah &lt; 85%. Garis kecil = tren per periode, Δ = selisih dibanding periode sebelumnya.</p></div></div>${trendHTML}</div>
+  ${trendCard('sku',L_SKU,'Item cocok dibanding item dihitung.')}
+  ${trendCard('qty',L_QTY,'Jumlah pcs selisih dibanding stok sistem.')}
   <div class="card chart-card"><div class="card-head"><div><h3>Volume SO Approved</h3><p class="muted small">Jumlah SO APPROVED per periode.</p></div></div>${volHTML}</div>
   <div class="card chart-card"><div class="card-head"><div><h3>Nilai Selisih per Toko</h3><p class="muted small">Kekurangan dan kelebihan stok pada SO APPROVED.</p></div></div>${valHTML}</div>
  </div>`;
@@ -620,9 +644,9 @@ async function showDashboard(){
  if(d.tab==='kpi'){
   body=`<div class="sec-title">Ringkasan Operasional <small>Periode: ${escapeHTML(rangeSummary(d.range))}</small></div>
   <div class="kpis">
-   ${kpi('o','Akurasi Item',P(a.sku),`${n(k.appr_tally)} dari ${n(k.appr_total)} item pada SO APPROVED`)}
-   ${kpi('g','Qty Accuracy',P(a.qty),'System Qty vs Actual Qty (SO APPROVED)')}
-   ${kpi('o','Value Accuracy',P(a.val),'Akurasi nilai persediaan (SO APPROVED)')}
+   ${kpi('o',L_SKU,PA(a.sku),`${n(k.appr_tally)} dari ${n(k.appr_total)} item cocok (SO APPROVED)`)}
+   ${kpi('g',L_QTY,PA(a.qty),`Selisih ${n(k.appr_abs_qty)} dari ${n(k.appr_sys_qty)} pcs stok sistem (SO APPROVED)`)}
+   ${kpi('o','Akurasi Nilai',PA(a.val),'Akurasi nilai persediaan (SO APPROVED)')}
    ${kpi('a','SO Approved',`${n(k.so_approved)} / ${n(tot)}`,`${n(k.so_submitted)} SO menunggu validasi SPV`)}
   </div>
   <div class="sec-title">Volume & Progress</div>
@@ -653,11 +677,11 @@ async function showDashboard(){
  if(d.tab==='acc'){
   const areaList=areaRows(rows);
   body=`<div class="sec-title">Akurasi per Area <small>${escapeHTML(rangeSummary(d.range))}</small></div>
-  <div class="tablewrap"><table class="fit"><thead><tr><th>Area</th><th class="num">Toko</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">Akurasi Item</th><th class="num">Qty Accuracy</th><th class="num">Value Accuracy</th></tr></thead><tbody>
-  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td><td class="num">${P(x.sku)}${barHTML(x.sku)}</td><td class="num">${P(x.qty)}</td><td class="num">${P(x.val)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
+  <div class="tablewrap"><table class="fit"><thead><tr><th>Area</th><th class="num">Toko</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th></tr></thead><tbody>
+  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td>${accCell(x.sku)}${accCell(x.qty)}<td class="num">${PA(x.val)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
   </tbody></table></div>
   <div class="sec-title">Akurasi per Toko</div>
-  <div class="tablewrap"><table class="fit"><thead><tr><th>Toko</th><th>Area</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">Akurasi Item</th><th class="num">Qty Accuracy</th><th class="num">Value Accuracy</th><th class="num">Net Qty</th><th class="num">Value Loss</th></tr></thead><tbody>${analyticsRows(rows)||'<tr><td colspan="10" class="empty">Belum ada data pada periode ini.</td></tr>'}</tbody></table></div>
+  <div class="tablewrap"><table class="fit"><thead><tr><th>Toko</th><th>Area</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th><th class="num">Net Qty</th><th class="num">Value Loss</th></tr></thead><tbody>${analyticsRows(rows)||'<tr><td colspan="10" class="empty">Belum ada data pada periode ini.</td></tr>'}</tbody></table></div>
   <p class="footerhint">Akurasi hanya dihitung dari SO berstatus APPROVED pada periode yang dipilih. SO yang sudah dibersihkan tetap dihitung dari ringkasannya.</p>`;
  }
  if(d.tab==='wf'){
@@ -2227,6 +2251,7 @@ async function showValidation(){
  const all=assignNo(await listSO({open:true}));
  // Hanya SO yang menunggu validasi. SO APPROVED dipindah ke menu Export & Pembersihan.
  v.rows=all.filter(r=>r.status==='SUBMITTED');
+ v.acc={};
  $('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
  <div class="card">
   <div class="card-head"><div><h3>Validasi SPV</h3><p class="muted small">Review hasil counting Store, validasi selisih, lalu approve SO.</p></div><div class="row"><span class="chip blue"><i></i>${n(v.rows.length)} SO</span></div></div>
@@ -2235,9 +2260,10 @@ async function showValidation(){
    <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select></div>
   <div class="bulkbar"><button class="btn outline" data-act="val-sel-all">Pilih semua</button><button class="btn outline" data-act="val-sel-none">Kosongkan</button>
    <button class="btn dark" data-act="val-csv-sel">⤓ Export CSV terpilih (draft)</button><span class="muted small" id="valSelCount">${n((state.validation.sel||new Set()).size)} dipilih</span></div>
-  <div id="vBody"></div>
+  <div id="acc69"></div><div id="vBody"></div>
  </div>`;
  drawValRows();
+ accFill(v.rows.map(r=>r.id),v.acc);
 }
 function valAcc(r){const t=(r.tally||0)+(r.variance||0);return t?(r.tally||0)/t:null}
 function valFiltered(){const v=state.validation;const q=(v.listQ||'').trim().toLowerCase();return byTypeTab('val',v.rows).filter(r=>{if(q&&!(r.no+' '+r.store_name).toLowerCase().includes(q))return false;if(v.status!=='ALL'&&r.status!==v.status)return false;return true})}
@@ -2245,11 +2271,11 @@ function drawValRows(){
  const v=state.validation;v.sel=v.sel||new Set();
  const rows=valFiltered();
  const body=$('#vBody');if(!body)return;
- const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${P(valAcc(r))}</b><br><small class="muted">${n(r.variance||0)} variance</small></td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
- body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">Akurasi Item</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
+ const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><br><small class="muted">${n(r.variance||0)} variance</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
+ body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
 }
 CHG['v-status']=el=>{state.validation.status=el.value;drawValRows()};
-ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
+ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.accQ=null;v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
 ACT['val-back']=async()=>{state.validation.open=false;state.validation.data=null;await render()};
 // Export CSV draft dari Validasi: SO yang masih SUBMITTED (belum approved). Tidak menandai SO sebagai sudah diexport.
 const valSelItems=()=>{const v=state.validation;const items=v.rows.filter(r=>v.sel.has(r.id)&&r.status==='SUBMITTED').map(exportItem);if(!items.length)throw Error('Pilih minimal satu SO yang sedang validasi.');return items};
@@ -2282,7 +2308,7 @@ async function loadValidation(){
    <td class="st-cell">${statusCell(x.status,reason)}<span class="delta num">${delta}</span></td>
    <td><input class="input reason-in" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" value="${escapeHTML(reason)}" ${editable?'':'disabled'}/></td></tr>`};
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
- <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g','Akurasi Item',P(acc),'tally / (tally + variance)')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div>
+ <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),'pcs selisih dibanding stok sistem')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
  ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
  ${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
  <div id="valRepeatBanner"></div>
@@ -2301,6 +2327,7 @@ async function loadValidation(){
  </div>`;
 renderPresence();
 decorateValRepeat(data);
+if(!v.accQ||!(v.cycle in v.accQ))accFill([v.cycle],v.accQ={});
 }
 ACT['val-clear']=async()=>{const v=state.validation;v.search='';v.filter='VARIANCE';v.offset=0;await loadValidation()};
 CHG['val-field']=async el=>{
@@ -2310,14 +2337,14 @@ CHG['val-field']=async el=>{
  const sys=val('system');
  const note=tr.querySelector('.reason-in').value.trim();
  tr.classList.add('row-saving');
- try{await rpc('validate_edit',{p_cycle:v.data.cycle_id,p_sku:tr.dataset.sku,p_system:sys,p_display:val('display'),p_reject:val('reject'),p_rak_utama:val('rak_utama'),p_rak_cadangan:val('rak_cadangan'),p_note:note});toast('Data item tersimpan');await loadValidation()}
+ try{await rpc('validate_edit',{p_cycle:v.data.cycle_id,p_sku:tr.dataset.sku,p_system:sys,p_display:val('display'),p_reject:val('reject'),p_rak_utama:val('rak_utama'),p_rak_cadangan:val('rak_cadangan'),p_note:note});toast('Data item tersimpan');v.accQ=null;await loadValidation()}
  finally{tr.classList.remove('row-saving')}
 };
 ACT['val-filter']=async el=>{const v=state.validation;v.filter=el.dataset.v;v.offset=0;await loadValidation()};
 ACT['val-find']=async()=>{const v=state.validation;v.search=$('#valSearch').value.trim();v.offset=0;await loadValidation()};
 ACT['val-prev']=async()=>{const v=state.validation;v.offset=Math.max(0,v.offset-50);await loadValidation()};
 ACT['val-next']=async()=>{const v=state.validation;if(!v.data||v.offset+50>=v.data.total_filtered)return;v.offset+=50;await loadValidation()};
-ACT['val-approve']=async()=>{const v=state.validation;await repeatApproveGuard(v.data.cycle_id);if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
+ACT['val-approve']=async()=>{const v=state.validation;await repeatApproveGuard(v.data.cycle_id);if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});v.accQ=null;toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
 ACT['val-recount']=async()=>{
  const v=state.validation;
  if(v.data?.status!=='SUBMITTED')throw Error('Recount hanya dapat dilakukan pada SO yang sedang divalidasi.');
@@ -2583,7 +2610,7 @@ async function showUpload(){
  $('#content').innerHTML=`<div class="card">
   <div class="card-head"><div><h3>Upload Inventory</h3><p class="muted small">File CSV mengganti inventory aktif toko. Inventory tidak dikunci: system qty SO yang sedang berjalan (COUNTING/RECOUNT) ikut diperbarui. SO yang sudah SUBMITTED dikunci.</p></div>
    ${canManage()?`<select class="input select" data-change="up-store">${storeOptions(state.store,false)}</select>`:`<span class="chip blue"><i></i>${escapeHTML(labelStore(state.store))}</span>`}</div>
-  <div class="note warning">Cost/HPP harus berasal dari sumber resmi agar Value Accuracy valid.</div>
+  <div class="note warning">Cost/HPP harus berasal dari sumber resmi agar Akurasi Nilai valid.</div>
   <label class="dropzone"><b>⬆ Pilih File CSV Inventory Summary</b><small>Name - Variant, Category, Ending. Pencocokan inventory menggunakan Nama Item. Kolom SKU di file tidak diperlukan. Cost dan Harga Retail opsional.</small><input type="file" id="fileInput" accept=".csv,text/csv" data-change="file-pick"/></label>
   <div id="fileInfo" class="small muted">Belum ada file dipilih.</div>
   <div id="retailPreview"></div>
@@ -2796,12 +2823,10 @@ function ptPanelHTML(cid,pt,edit,data={},marks={}){
  return `<div class="card pt-panel">
   <div class="pt-head"><b>🔒 Pembagian kolom hitung</b>${who}${btn('Atur tim','pt-edit','outline')}</div>
   ${pic||!store?'':`<div class="pt-ask"><b>Siapa yang memakai perangkat ini?</b><div class="row">${pt.teams.map(t=>`<button class="btn primary" data-act="pt-iam" data-name="${escapeHTML(t.name)}">${escapeHTML(t.name)}</button>`).join('')}</div><small>Pilih sekali saja. SO berikutnya dengan nama yang sama langsung terbuka.</small></div>`}
+  ${pic&&!POS.some(([k])=>ptCan(k,pic))?`<div class="note warning pt-none"><span><b>${escapeHTML(pic)} tidak memegang kolom apa pun, jadi angkanya tidak bisa diisi.</b> ${escapeHTML(ptText(pt.teams))}. Buka Atur tim lalu nyalakan kolom untuk ${escapeHTML(pic)}.</span>${btn('Atur tim','pt-edit','primary')}</div>`:''}
   <div class="pt-tiles">${POS.map(([k,l])=>{const o=ptOwners(k,pt.teams),done=Number(g[k])||0,tot=Number(g.total)||0,fin=o.length&&o.every(x=>Object.entries(marks).some(([key,m])=>m.valid&&ptSame(key.slice(2),x)));
    return `<div class="pt-tile ${ptMine(k,pic)?'mine':''}"><div class="pt-t"><b>${l}</b><span class="small ${fin||tot&&done>=tot?'pt-ok':'muted'}">${fin?'✓ selesai · ':''}${n(done)}/${n(tot)} terisi</span></div>
-    <select class="input" data-change="pt-move" data-pos="${k}" aria-label="Pindahkan kolom ${l}">
-     ${o.length>1?`<option value="" selected>${escapeHTML(o.join(' + '))}</option>`:''}
-     ${pt.teams.map(t=>`<option value="=${escapeHTML(t.name)}" ${o.length===1&&o[0]===t.name?'selected':''}>${escapeHTML(t.name)}</option>`).join('')}
-     <option value="*" ${o.length?'':'selected'}>Semua tim (tidak dikunci)</option><option value="+">+ Tim / PIC lain…</option></select></div>`}).join('')}</div>
+    <span class="pt-who">${o.length?escapeHTML(o.join(' + ')):'Semua tim (tidak dikunci)'}</span></div>`}).join('')}</div>
   ${ptDoneHTML(cid,pt,data,marks)}
  </div>`;
 }
@@ -2822,15 +2847,6 @@ async function ptCommit(teams,rev,msg){
  catch(ex){toast((ex.message||'').replace(/^PEMBAGIAN_BERUBAH: /,''),true);await loadCount();return false}
  await loadCount();return true;
 }
-CHG['pt-move']=async el=>{
- const k=el.dataset.pos,v=el.value,pt=state.count.pt,label=POS.find(x=>x[0]===k)[1];
- if(!v)return;
- if(v==='+'){await loadCount();return ptOpen(k)}
- const to=v==='*'?null:v.slice(1);
- const teams=pt.teams.map(t=>({...t,pos:POS.map(x=>x[0]).filter(p=>p===k?t.name===to:t.pos.includes(p))}));
- await ptCommit(teams,pt.rev,to?`Kolom ${label} dipindah ke ${to}.`:`Kolom ${label} dibuka untuk semua tim.`);
-};
-
 /* Editor dipakai di dua tempat: 'b' = form jadwal, 'c' = jendela di Counting */
 const ptEd=w=>w==='b'?state.builder?.pt:state.ptEdit;
 const ptRow=(t={})=>({name:t.name||'',user_id:t.user_id||null,pos:new Set(t.pos||[])});
@@ -2844,6 +2860,7 @@ function ptEditorHTML(w,ed){
   <div class="row pt-tools"><button type="button" class="btn outline" data-act="pt-add" data-w="${w}">+ Tambah Tim / PIC</button>
    ${itemTeams?`<button type="button" class="btn outline" data-act="pt-items" data-w="${w}">Ambil nama Tim / POS di atas</button>`:''}
    ${!ed.teams.length&&ed.people?.last?.length?`<button type="button" class="btn outline" data-act="pt-last" data-w="${w}">Pakai pembagian SO terakhir</button>`:''}</div>
+  ${!free.length&&ed.teams.some(t=>t.name&&!t.pos.size)?`<div class="note warning small"><b>${escapeHTML(ed.teams.filter(t=>t.name&&!t.pos.size).map(t=>t.name).join(', '))}</b> belum memegang kolom, jadi tidak bisa mengisi angka.</div>`:''}
   ${ed.teams.length?`<small class="muted">${free.length===4?'Belum ada kolom yang dipilih, jadi SO ini tidak dikunci.':free.length?`<b>${free.join(', ')}</b> belum dibagi: bisa diisi semua tim.`:'Semua kolom sudah dibagi.'} Satu kolom boleh dipegang lebih dari satu tim.</small>`:''}`;
 }
 function ptDraw(w){
@@ -2905,6 +2922,9 @@ ACT['pt-close']=()=>{$('#ptModal')?.remove();state.ptEdit=null};
 ACT['pt-save']=async()=>{
  const ed=state.ptEdit;if(!ed)return;
  const teams=ptPayload(ed);
+ const lost=(state.count.pt?.teams||[]).map(o=>{const now=teams.find(t=>ptSame(t.name,o.name)),open=k=>!teams.some(t=>t.pos.includes(k));
+  const c=POS.filter(([k])=>o.pos.includes(k)&&!now?.pos.includes(k)&&!open(k)).map(x=>x[1]);return c.length?`• ${o.name}: ${c.join(', ')}`:''}).filter(Boolean);
+ if(lost.length&&!confirm(`Tim ini tidak bisa lagi mengisi kolom berikut:\n${lost.join('\n')}\n\nAngka yang sudah terisi tidak berubah. Lanjutkan?`))return;
  if(state.count.data&&await ptCommit(teams,ed.rev,'Pembagian kolom disimpan.'))ACT['pt-close']();
  else if(state.count.pt)ed.rev=state.count.pt.rev; // sudah dimuat ulang; simpan berikutnya memakai versi terbaru
 };
@@ -3083,7 +3103,7 @@ function gcovRowHTML(t,g,run,canMark){
  return `<div class="gcov-row ${t.key?'':'all'} ${on?'on':''}">
   <button class="gcov-main" data-act="gcov-team" data-key="${escapeHTML(t.key)}" aria-pressed="${on}"><span class="gcov-tt"><b>${nm}</b><b class="${p===100?'pt-ok':''}">${run?p+'%':''}</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>
-   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}${t.acc?.dinilai?` · akurasi <b class="${accCls(accOf67(t.acc))}">${accP(t.acc)}</b>`:''}`:''}</small></button>
+   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}`:''}</small>${run&&t.acc?.dinilai?`<small class="gcov-acc">Akurasi: SKU <b class="${accCls(accOf67(t.acc))}">${accP(t.acc)}</b> · QTY <b class="${accCls(t.acc.qty)}">${PA(t.acc.qty)}</b></small>`:''}</button>
   ${run?`<div class="gcov-poses">${POS.map(cell).join('')}</div>`:''}${run&&t.key&&(canMark||t.mark)?`<div class="gcov-act"><small class="${t.fin?'pt-ok':'muted'}">${t.fin?`✓ Selesai ${markTime(t.mark)}${t.mark.by?' · '+escapeHTML(t.mark.by):''}${Number(t.mark.kosong)?`. ${n(t.mark.kosong)} kolom kosong dihitung 0 saat Submit`:''}`:t.mark?'Ada item baru atau kolom dipindah sesudah ditandai. Periksa, lalu tandai lagi.':'Sudah selesai menghitung? Kolom tanpa barang boleh tetap kosong.'}</small>${canMark?teamDoneBtn(g.cycle,t.key,t.mark,t.pos.reduce((a,k)=>a+t.total-(Number(t.isi[k])||0),0)):''}</div>`:''}</div>`;
 }
 /* ---------- v67: akurasi live Grand SO ----------
@@ -3099,15 +3119,17 @@ const ACC_FILTERS=new Set(['SELISIH','TALLY','TUNGGU']);
 const accCls=p=>p==null?'':p>=.95?'pt-ok':p>=.85?'acc-mid':'acc-low'; // batas warna sama dengan Dashboard
 const accOf67=x=>x?.dinilai?x.tally/x.dinilai:null;
 // 100% hanya bila benar-benar tanpa selisih
-const accP=x=>{const p=accOf67(x);return p==null?'—':P(p<1?Math.min(p,.999):1)};
+const accP=x=>PA(accOf67(x));
 function accHTML(a,d){
- if(!a)return g67State===false&&canManage()?'<div class="note warning small">Akurasi live belum aktif. Jalankan SQL <b>202612290067_akurasi_live.sql</b> di Supabase, lalu Refresh.</div>':'';
+ if(!a)return g67State===false&&canManage()?'<div class="note warning small">Akurasi live belum aktif. Jalankan SQL <b>202612290069_akurasi_sku_qty.sql</b> di Supabase, lalu Refresh.</div>':'';
  const x=a.semua,p=accOf67(x),live=['COUNTING','RECOUNT'].includes(d.status),name=k=>k.slice(2);
  const wait=Object.entries(a.menunggu||{}).sort((m,q)=>q[1]-m[1]).map(([k,v])=>`${escapeHTML(name(k))} ${n(v)}`).join(', ');
  const cell=(l,v,sub='',f='')=>f?`<button type="button" class="acc-cell" data-act="gcov-filter" data-v="${f}"><small>${l}</small><b>${v}</b><span>${sub}</span></button>`:`<div class="acc-cell"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
- return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><small>Akurasi item ${live?'<span class="acc-live"><i></i>Live</span>':''}</small><b class="${accCls(p)}">${accP(x)}</b>
-   <span>${x.dinilai?`${n(x.tally)} cocok dari ${n(x.dinilai)} item yang sudah selesai dihitung`:'Muncul setelah ada item yang selesai dihitung semua timnya'}</span><span class="muted">${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span></div>
-  <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.kurang==null?'':cell('Akurasi qty',P(x.qty),'fisik dibanding stok sistem')+(x.nilai==null?'':cell('Akurasi nilai',P(x.nilai),'berdasarkan HPP'))}</div></section>`;
+ const tunggu=x.dinilai&&x.qty==null&&x.qty_min?`Muncul setelah ${n(x.qty_min)} item dinilai`:'pcs selisih dibanding stok sistem';
+ const head=(f,l,val,sub)=>`<div class="acc-num" data-acc="${f}"><small>${l}</small><b class="${accCls(val)}">${PA(val)}</b><span>${sub}</span></div>`;
+ return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><div class="acc-two">${head('sku',L_SKU,p,x.dinilai?`${n(x.tally)} cocok dari ${n(x.dinilai)} item`:'item cocok dibanding item dihitung')}${head('qty',L_QTY,x.qty,tunggu)}</div>
+   <span>${live?'<span class="acc-live"><i></i>Live</span> ':''}${x.dinilai?'Dari item yang sudah selesai dihitung semua timnya.':'Muncul setelah ada item yang selesai dihitung semua timnya.'} ${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span>${a.version<69&&canManage()?'<div class="note warning small">by QTY per tim dan untuk akun toko aktif setelah SQL <b>202612290069_akurasi_sku_qty.sql</b> dijalankan.</div>':''}</div>
+  <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.nilai==null?'':cell('Akurasi Nilai',PA(x.nilai),'berdasarkan HPP')}</div></section>`;
 }
 let covLive=null; // {cid,timer,sig}
 function covLiveStop(){if(covLive){clearInterval(covLive.timer);covLive=null}}
@@ -4228,11 +4250,12 @@ async function showSummary(){
  <div class="card"><div class="card-head"><div><h3 class="mono">${escapeHTML(d.no||'SO')}</h3><p class="muted small">${d.so_type==='PARTIAL'?'PARTIAL':'GRAND'} · ${fmtDate(d.planned_date||(d.started_at||'').slice(0,10))} · ${escapeHTML(d.store_name||'')}</p></div>
   <div class="row">${chip(d.status)}${d.archived?chip('APPROVED','Detail di arsip'):''}</div></div>
   <div class="sum-meta small muted">Mulai ${fmtDT(d.started_at)} · Submit ${fmtDT(d.submitted_at)} · Approve ${fmtDT(d.approved_at)}${d.approved_by?` oleh ${escapeHTML(d.approved_by)}`:''}</div></div>
- <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g','Akurasi Item',P(acc),'tally / (tally + selisih)')}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
+ <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(id),'pcs selisih dibanding stok sistem')}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
  ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}${mini('','Nilai Sistem',rp(s.sys_value),'')}${mini('r','Kurang',rp(s.missing_value),'nilai')}${mini('g','Lebih',rp(s.surplus_value),'nilai')}</div>`:''}
- ${driveCard}
+ <div id="acc69"></div>${driveCard}
  <div id="arcBox"></div>
  ${mgr&&!d.archived&&['SUBMITTED','APPROVED'].includes(d.status)?`<div class="row">${btn('Buka detail Validasi','val-open','outline',{id:d.cycle_id,store:d.store_code})}</div>`:''}`;
+ accFill([id]);
  if(d.status==='APPROVED'){state.arc={cycle:id,filter:'VARIANCE',search:'',offset:0,variance:Number(s.variance)||0};await loadArchiveItems()}
 }
 
