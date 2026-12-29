@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v076';
+export const APP_VERSION='20261230-v077';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -3950,16 +3950,27 @@ async function baAllLines(ids){
  try{const r=await rpc('ba_all_lines',{p_bas:ids});return new Map((r||[]).map(x=>[x.id,x.lines||[]]))}
  catch(ex){if(rpcMissing(ex,'ba_all_lines')){baAllAvailable=false;return new Map()}throw ex}
 }
+// v77: akurasi di BA dihitung dari ringkasan yang tersimpan saat BA dibuat, jadi sama dengan isi BA walau SO dibersihkan.
+function baAcc(s){
+ const t=Number(s.tally_count)||0,all=t+(Number(s.variance_count)||0),ada=s.sys_qty!=null&&s.abs_qty!=null,a=accuracyOf({appr_total:all,appr_tally:t,appr_sys_qty:Number(s.sys_qty)||0,appr_abs_qty:Number(s.abs_qty)||0});
+ const net=Number(s.net_qty)||0,abs=Number(s.abs_qty)||0;
+ return{sku:PA(a.sku),qty:ada?PA(a.qty):'—',sys:ada?`${n(s.sys_qty)} pcs`:'—',abs:ada?`${n(abs)} pcs`:'—',rinci:ada&&abs?` <small>(kurang ${n((abs-net)/2)}, lebih ${n((abs+net)/2)})</small>`:''};
+}
+// Jenis SO untuk judul BA: dari daftar BA, atau dari isinya bila daftarnya belum memuat jenis.
+const baJenis=(h,grand)=>((baState().all||[]).find(x=>x.id===h.id)?.so_type||(grand?'GRAND':'PARTIAL'))==='GRAND'?'GRAND':'PARTIAL';
 function baArticle(h,s,lines,total,full,editReasons=false,grand=false){
+ const ac=baAcc(s);
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
  return `<article class="ba-doc" id="${full?'':'baPrint'}">
-  <header class="ba-head"><img src="logo.png" alt=""/><div><h2>BERITA ACARA STOCK OPNAME</h2><p class="mono">${escapeHTML(h.ba_no)}</p></div></header>
+  <header class="ba-head"><img src="logo.png" alt=""/><div><h2>BERITA ACARA STOCK OPNAME - ${baJenis(h,grand)}</h2><p class="mono">${escapeHTML(h.ba_no)}</p></div></header>
   <table class="ba-meta"><tr><td>Toko</td><td>${escapeHTML(h.store_name)} (${escapeHTML(h.store_code)})</td><td>Tanggal SO</td><td>${fmtDT(h.started_at)}</td></tr>
   <tr><td>Dibuat oleh</td><td>${escapeHTML(h.created_name||'')}</td><td>Tanggal BA</td><td>${fmtDT(h.created_at)}</td></tr></table>
   <p class="ba-text">Telah dilakukan stock opname pada toko tersebut, dengan hasil sebagai berikut:</p>
   <table class="ba-sum"><tbody>
    <tr><td>Total Item dihitung</td><td class="num">${n(s.total_skus)}</td><td>Item sesuai sistem</td><td class="num">${n(s.tally_count)}</td></tr>
-   <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td></tr>
+   <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
+   <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
+   <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
    <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}</td></tr>
   </tbody></table>
   ${total?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung pada Grand SO (${n(lines.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan`:'Daftar item selisih'}${!full&&lines.length<total?` (menampilkan ${n(lines.length)} dari ${n(total)} item, urut selisih terbesar; unduh untuk daftar lengkap)`:''}:</p>
