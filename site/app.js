@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v072';
+export const APP_VERSION='20261229-v073';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -371,6 +371,7 @@ function shell(){
   <div class="content" id="content"></div>
  </main></section><nav class="tabbar" id="tabbar" aria-label="Menu utama"></nav>`);
  $('#collapseBtn').onclick=()=>$('#app').classList.toggle('collapsed');
+ watchTopbar();
 }
 // Refresh: bersihkan cache di memori, muat ulang profil, toko, dan dashboard dari server
 async function softRefresh(){
@@ -1659,7 +1660,7 @@ async function loadCount(cid){
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
  $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit,data,marks)}<div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${data.status==='COUNTING'&&nb63State!==false?btn('＋ Barang baru','nb-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
-  ${edit&&grand&&allTeamsDone([...teams.map(t=>'T:'+t),...kTeams.map(t=>'K:'+t.name)],marks)?notSubmittedHTML(btn('Submit Counting','count-submit','primary')):''}
+  ${edit&&grand&&allTeamsDone([...teams.map(t=>'T:'+t),...kTeams.map(t=>'K:'+t.name)],marks)?notSubmittedHTML(''):''}
   ${edit&&grand&&g61State!==false?'<div class="note info small"><b>Isi yang ada barangnya saja.</b> Tidak perlu mengetik 0. Kolom yang kosong dihitung 0 saat Submit.</div>':''}
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
   <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="7" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
@@ -1976,7 +1977,7 @@ ACT['count-submit']=async()=>{
  }
 };
 const allTeamsDone=(keys,marks)=>keys.length>0&&keys.every(k=>marks?.[k]?.valid);
-const notSubmittedHTML=b=>`<div class="note warning not-sub" role="status"><span><b>Semua tim sudah selesai, tetapi SO ini BELUM di-Submit.</b> SO baru masuk ke Validasi SPV setelah tombol Submit Counting ditekan.</span>${b}</div>`;
+const notSubmittedHTML=b=>`<div class="note warning not-sub" role="status"><span><b>Semua tim sudah selesai, tetapi SO ini BELUM di-Submit.</b> SO baru masuk ke Validasi SPV setelah tombol Submit Counting ${b?"":"di atas "}ditekan.</span>${b}</div>`;
 const SQL72='Submit tanpa alasan belum aktif di server. Admin perlu menjalankan SQL 202612290072_alasan_di_validasi.sql di Supabase, lalu Submit lagi.';
 async function countSubmit(){
  await saveCountPage();const cid=state.count.data.cycle_id;
@@ -2273,7 +2274,7 @@ async function showValidation(){
   <div class="card-head"><div><h3>Validasi SPV</h3><p class="muted small">Review hasil counting Store, validasi selisih, lalu approve SO.</p></div><div class="row"><span class="chip blue"><i></i>${n(v.rows.length)} SO</span></div></div>
   ${typeTabsHTML('val',v.rows)}
   <div class="toolbar"><input id="vListSearch" class="input grow" placeholder="Cari SO / Store" value="${escapeHTML(v.listQ)}"/>
-   <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select></div>
+   <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select>${sortHTML('vlist-sort',VLIST_SORT,sortSaved('tsiSO_vlistsort',VLIST_SORT))}</div>
   <div class="bulkbar"><button class="btn outline" data-act="val-sel-all">Pilih semua</button><button class="btn outline" data-act="val-sel-none">Kosongkan</button>
    <button class="btn dark" data-act="val-csv-sel">⤓ Export CSV terpilih (draft)</button><span class="muted small" id="valSelCount">${n((state.validation.sel||new Set()).size)} dipilih</span></div>
   <div id="acc69"></div><div id="vWait"></div><div id="vBody"></div>
@@ -2282,10 +2283,37 @@ async function showValidation(){
  accFill(v.rows.map(r=>r.id),v.acc);
 }
 function valAcc(r){const t=(r.tally||0)+(r.variance||0);return t?(r.tally||0)/t:null}
+/* ---------- v73: urutan di Validasi. Pilihan diingat per perangkat. ---------- */
+const VAL_SORT=[['NAMA','Nama A-Z'],['SELISIH','Selisih terbanyak'],['KURANG','Kurang terbanyak'],['LEBIH','Lebih terbanyak'],['NILAI','Nilai selisih terbesar'],['ALASAN','Belum ada alasan dulu'],['KATEGORI','Kategori'],['TIM','Tim / POS']];
+const VLIST_SORT=[['BARU','Tanggal terbaru'],['LAMA','Tanggal terlama'],['SELISIH','Selisih terbanyak'],['AKURASI','Akurasi by SKU terendah'],['TOKO','Nama toko']];
+const sortSaved=(key,list)=>{let v='';try{v=localStorage.getItem(key)||''}catch(e){}return list.some(x=>x[0]===v)?v:list[0][0]};
+const sortHTML=(act,list,cur)=>`<label class="sort-by"><span class="small muted">Urutkan</span><select class="input" data-change="${act}">${list.map(([v,l])=>`<option value="${v}" ${v===cur?'selected':''}>${l}</option>`).join('')}</select></label>`;
+// Di layar sempit tabel Validasi digulir di dalam kotaknya sendiri: posisi gulir dijaga saat isi disegar.
+function valKeep(v){
+ const w=$('#valTable')?.closest('.tablewrap'),key=[v.cycle,v.offset,v.filter,v.search,sortSaved('tsiSO_valsort',VAL_SORT)].join('|'),x=w?.scrollLeft||0,y=v.viewKey===key?w?.scrollTop||0:0;v.viewKey=key;
+ return ()=>{const t=$('#valTable')?.closest('.tablewrap');if(t&&(x||y)){t.scrollLeft=x;t.scrollTop=y}};
+}
+// Tinggi header aplikasi dipakai agar judul kolom menempel tepat di bawahnya.
+function watchTopbar(){const t=$('.topbar');if(!t||!window.ResizeObserver)return;const set=()=>document.documentElement.style.setProperty('--topH',Math.floor(t.getBoundingClientRect().height)+'px');new ResizeObserver(set).observe(t);set()}
+let g73State=null; // false = SQL 073 belum dijalankan
+async function valPage(v){
+ const a={p_cycle:v.cycle,p_offset:v.offset,p_limit:50,p_search:v.search,p_filter:v.filter},sort=sortSaved('tsiSO_valsort',VAL_SORT);
+ if(sort!=='NAMA'&&g73State!==false){
+  try{const d=await rpc('validation_sorted',{...a,p_sort:sort});g73State=true;return d}
+  catch(ex){if(!rpcMissing(ex,'validation_sorted'))throw ex;g73State=false;state.online=true}
+ }
+ return rpc('validation_page',a);
+}
+CHG['val-sort']=async el=>{try{localStorage.setItem('tsiSO_valsort',el.value)}catch(e){}g73State=null;state.validation.offset=0;await loadValidation()};
+CHG['vlist-sort']=el=>{try{localStorage.setItem('tsiSO_vlistsort',el.value)}catch(e){}drawValRows()};
+function valListSort(rows){
+ const k=sortSaved('tsiSO_vlistsort',VLIST_SORT),d=r=>r.planned_date||'',by={LAMA:(a,b)=>d(a).localeCompare(d(b)),SELISIH:(a,b)=>(b.variance||0)-(a.variance||0),AKURASI:(a,b)=>(valAcc(a)??2)-(valAcc(b)??2),TOKO:(a,b)=>a.store_name.localeCompare(b.store_name)}[k];
+ return by?[...rows].sort(by):rows;
+}
 function valFiltered(){const v=state.validation;const q=(v.listQ||'').trim().toLowerCase();return byTypeTab('val',v.rows).filter(r=>{if(q&&!(r.no+' '+r.store_name).toLowerCase().includes(q))return false;if(v.status!=='ALL'&&r.status!==v.status)return false;return true})}
 function drawValRows(){
  const v=state.validation;v.sel=v.sel||new Set();
- const rows=valFiltered();
+ const rows=valListSort(valFiltered());
  const body=$('#vBody');if(!body)return;
  const q=(v.listQ||'').trim().toLowerCase(),wait=byTypeTab('val',v.wait||[]).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
  const w=$('#vWait');if(w)w.innerHTML=wait.length?`<details class="note info small v-wait"><summary><b>${n(wait.length)} ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO belum di-Submit toko</b>, jadi belum bisa divalidasi</summary>${wait.slice(0,30).map(r=>`<div><b>${escapeHTML(r.store_name)}</b> · <span class="mono">${escapeHTML(r.no)}</span> · ${CYC_LAB[r.status]}</div>`).join('')}${wait.length>30?`<div>dan ${n(wait.length-30)} SO lain</div>`:''}</details>`:'';
@@ -2324,7 +2352,7 @@ ACT['val-reason-all']=async()=>{
 async function loadValidation(){
  if(!canManage())throw Error('Validasi hanya untuk SPV/Admin.');
  const v=state.validation;
- const data=await rpc('validation_page',{p_cycle:v.cycle,p_offset:v.offset,p_limit:50,p_search:v.search,p_filter:v.filter});v.data=data;
+ const data=await valPage(v);v.data=data;const keep=valKeep(v);
  // v50: SO yang detailnya sudah dipindah ke Drive tidak punya baris item lagi -> tampilkan ringkasan + link Drive
  if(data.archived){v.open=false;state.sum={cycle:v.cycle,from:'validation'};state.page='summary';$('#topTitle').textContent=PAGE.summary[0];$('#topSubtitle').textContent=PAGE.summary[1];return showSummary()}
  const st=data.status,sum=data.summary||{};
@@ -2342,7 +2370,7 @@ async function loadValidation(){
      ?`<td class="num"><input class="input count-num" data-change="val-field" data-f="${k}" type="number" min="0" step="1" inputmode="numeric" value="${x[k]??''}"/></td>`
      :`<td class="num">${x[k]==null?'—':n(x[k])}</td>`).join('')}
    <td class="num"><b>${x.total==null?'—':n(x.total)}</b></td>
-   <td class="st-cell">${statusCell(x.status,reason)}<span class="delta num">${delta}</span></td>
+   <td class="st-cell">${statusCell(x.status,reason)}<span class="delta num">${delta}</span>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
    <td><input class="input reason-in" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" value="${escapeHTML(reason)}" ${editable?'':'disabled'}/></td></tr>`};
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),'pcs selisih dibanding stok sistem')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
@@ -2358,11 +2386,12 @@ async function loadValidation(){
     <button class="${v.filter==='VARIANCE'?'on':''}" data-act="val-filter" data-v="VARIANCE">Variance (${n(sum.variance_skus)})</button>
     <button class="${v.filter==='ALL'?'on':''}" data-act="val-filter" data-v="ALL">Semua (${n(sum.total_skus)})</button>
    </div>
-   <input id="valSearch" class="input grow" placeholder="Cari item / nama" value="${escapeHTML(v.search)}"/>${btn('Cari','val-find','outline')}${rstHTML('validation')}</div>
+   <input id="valSearch" class="input grow" placeholder="Cari item / nama" value="${escapeHTML(v.search)}"/>${btn('Cari','val-find','outline')}${rstHTML('validation')}${sortHTML('val-sort',VAL_SORT,sortSaved('tsiSO_valsort',VAL_SORT))}</div>${g73State===false?'<div class="note warning small">Urutan belum aktif di server. Admin perlu menjalankan SQL <b>202612290073_urutan_validasi.sql</b> di Supabase.</div>':''}
   <div class="tablewrap"><table id="valTable" class="val-table"><colgroup><col class="v-item"/><col class="v-system"/><col class="v-pos"/><col class="v-pos"/><col class="v-pos"/><col class="v-pos"/><col class="v-total"/><col class="v-status"/><col class="v-reason"/></colgroup><thead><tr><th class="item-head">Item & Warna</th><th class="num">System</th>${POS.map(([,l])=>`<th class="num">${l}</th>`).join('')}<th class="num">Total Store</th><th>Status</th><th>Alasan</th></tr></thead><tbody>${data.items.map(rowHTML).join('')||'<tr><td colspan="9" class="empty">Tidak ada item.</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?v.offset+1:0)}–${n(Math.min(v.offset+50,data.total_filtered))} / ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','val-prev','outline')}${btn('Berikutnya →','val-next','outline')}</div></div>
   <div class="footerhint">Jika hitungan fisik tim Store salah, pilih <b>Recount ke Store</b> agar tim Store menghitung ulang seluruh item dalam SO ini. Jika hanya koreksi validasi SPV, edit System, posisi, atau Alasan di tabel lalu Approve ulang. Semua tindakan dicatat di audit.</div>
  </div>`;
+keep();
 renderPresence();
 decorateValRepeat(data);
 if(!v.accQ||!(v.cycle in v.accQ))accFill([v.cycle],v.accQ={});

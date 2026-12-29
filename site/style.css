@@ -1816,3 +1816,17 @@ button.acc-cell:hover{border-color:#fdba74}
 .reason-all label{display:inline-flex;align-items:center;gap:6px;min-height:32px}
 .reason-all label.hidden{display:none}
 @media(min-width:761px){#countTable col.c-item{width:34%}#countTable col.c-status{width:12%}#countTable col.c-pos{width:11.5%}#countTable col.c-total{width:8%}}
+/* v73: urutan Validasi */
+.sort-by{display:inline-flex;align-items:center;gap:6px}.sort-by .input{min-width:0}
+.val-nilai{display:block;font-size:11px;color:#475569}
+@media(max-width:760px){.sort-by{width:100%}.sort-by .input{flex:1}}
+/* v73: judul kolom tetap terlihat saat digulir */
+#valTable thead th,#countTable thead th{position:sticky;top:0;z-index:3;box-shadow:0 1px 0 var(--line)}
+@media screen and (min-width:1240px){
+ .tablewrap:has(>#valTable),.tablewrap:has(>#countTable){overflow:visible}
+ #valTable thead th,#countTable thead th{top:var(--topH,0px)}
+ #valTable th:first-child,#countTable th:first-child{border-top-left-radius:13px}
+ #valTable th:last-child,#countTable th:last-child{border-top-right-radius:13px}
+}
+@media screen and (max-width:1239px){.tablewrap:has(>#valTable){max-height:max(260px,calc(100vh - var(--topH,56px) - 24px));max-height:max(260px,calc(100dvh - var(--topH,56px) - 24px))}}
+@media screen and (max-width:760px){.tablewrap:has(>#valTable){max-height:max(260px,calc(100dvh - var(--topH,56px) - 96px))}}
