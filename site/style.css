@@ -1854,3 +1854,8 @@ button.acc-cell:hover{border-color:#fdba74}
  #valTable .st-line{gap:3px 8px}#valTable .st-line .chip{min-width:68px}#valTable .st-cell .delta{min-width:38px}
 }
 @media(min-width:1600px){#valTable col.v-item{width:360px}}
+/* v76: jumlah di balik akurasi */
+.acc-sub{display:block;font-weight:400;line-height:1.45}
+.acc-sub i{display:block;font-style:normal}
+.acc-sub strong{font-weight:700;color:#c2410c}
+td .acc-sub{font-size:11px;color:var(--muted);white-space:nowrap}

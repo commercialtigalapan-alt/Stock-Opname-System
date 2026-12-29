@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v075';
+export const APP_VERSION='20261229-v076';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -523,33 +523,49 @@ const accOf=r=>accuracyOf(r);
 /* ---------- v69: setiap akurasi ditampilkan by SKU dan by QTY ---------- */
 const L_SKU='Akurasi by SKU',L_QTY='Akurasi by QTY';
 const PA=v=>v==null?'—':P(v<1?Math.min(v,.999):1); // 100% hanya bila benar-benar tanpa selisih
-const accCell=v=>`<td class="num">${PA(v)}${barHTML(v)}</td>`;
+const accCell=(v,sub='')=>`<td class="num">${PA(v)}${barHTML(v)}${sub?`<small class="acc-sub">${sub}</small>`:''}</td>`;
+/* ---------- v76: jumlah di balik setiap akurasi. Pcs sistem tidak dikirim server ke akun toko. ---------- */
+// Card: tiga baris (dasar hitungan, cocok, selisih). Tabel: versi dua baris yang lebih pendek.
+const subSku=(cocok,dinilai)=>Number(dinilai)?`<i>Dihitung ${n(dinilai)} item</i><i>Cocok ${n(cocok)} item</i><i>Selisih <strong>${n(dinilai-cocok)}</strong> item</i>`:'item cocok / item dihitung';
+const subSkuT=(cocok,dinilai)=>Number(dinilai)?`<i>Cocok ${n(cocok)} / ${n(dinilai)} item</i><i>Selisih <strong>${n(dinilai-cocok)}</strong> item</i>`:'';
+function subQty(x){
+ if(!x||x.sys==null)return'pcs selisih dibanding stok sistem';
+ const a=Number(x.abs)||0,net=x.net==null?null:Number(x.net);
+ return`<i>Stok sistem ${n(x.sys)} pcs</i><i>Selisih <strong>${n(a)}</strong> pcs</i>${net==null?'':`<i>Kurang ${n((a-net)/2)} · Lebih ${n((a+net)/2)}</i>`}`;
+}
+const subQtyT=x=>!x||x.sys==null?'':`<i>Sistem ${n(x.sys)} pcs</i><i>Selisih <strong>${n(Number(x.abs)||0)}</strong> pcs</i>`;
+const apprQty=k=>k.appr_total>0?{sys:k.appr_sys_qty,abs:k.appr_abs_qty}:null;
 let g69State=null; // false = SQL 069 belum dijalankan
 // {id:{sku,qty}} untuk beberapa SO. Tanpa SQL 069 hasilnya kosong dan by QTY tampil "—".
 async function accSQ(ids){
  const o={};if(g69State===false)return o;
  for(let i=0;i<ids.length;i+=200){
-  try{Object.entries(await rpc('accuracy_sq',{p_cycles:ids.slice(i,i+200)})).forEach(([k,v])=>o[k]={sku:v.dinilai?v.tally/v.dinilai:null,qty:v.qty});g69State=true}
+  try{Object.entries(await rpc('accuracy_sq',{p_cycles:ids.slice(i,i+200)})).forEach(([k,v])=>o[k]={...v,sku:v.dinilai?v.tally/v.dinilai:null});g69State=true}
   catch(ex){if(!rpcMissing(ex,'accuracy_sq'))throw ex;g69State=false;state.online=true;return o}
  }
  return o;
 }
-const accQHTML=(id,q)=>`<b data-accq="${id}">${q===undefined&&g69State!==false?'…':PA(q)}</b>`;
+const accQHTML=(id,q)=>`<b data-accq="${id}">${q===undefined&&g69State!==false?'…':PA(q?.qty)}</b>`;
+const accSHTML=(id,q,t)=>`<span class="acc-sub" data-accs="${id}" ${t?'data-t':''}>${(t?subQtyT:subQty)(q)}</span>`;
 async function accFill(ids,keep){
  if(!ids.length)return;
  let o={};try{o=await accSQ(ids)}catch(ex){console.warn('accuracy_sq',ex?.message)}
- if(keep)ids.forEach(id=>keep[id]=o[id]?.qty??null);
+ if(keep)ids.forEach(id=>keep[id]=o[id]??null);
  $$('[data-accq]').forEach(el=>{if(ids.includes(el.dataset.accq))el.textContent=PA(o[el.dataset.accq]?.qty)});
+ $$('[data-accs]').forEach(el=>{if(ids.includes(el.dataset.accs))el.innerHTML=('t'in el.dataset?subQtyT:subQty)(o[el.dataset.accs])});
+ g76Old=canManage()&&Object.values(o).some(x=>x.sys===undefined);
  const note=$('#acc69');if(note)note.innerHTML=sql69Note();
 }
-const sql69Note=()=>g69State===false&&canManage()?'<div class="note warning small">Akurasi by QTY belum aktif di sini. Jalankan SQL <b>202612290069_akurasi_sku_qty.sql</b> di Supabase, lalu Refresh.</div>':'';
+let g76Old=false; // true = SQL 076 belum dijalankan
+const SQL76_NOTE='<div class="note warning small">Jumlah pcs di balik Akurasi by QTY belum aktif. Jalankan SQL <b>202612290076_jumlah_akurasi.sql</b> di Supabase, lalu Refresh.</div>';
+const sql69Note=()=>g76Old?SQL76_NOTE:g69State===false&&canManage()?'<div class="note warning small">Akurasi by QTY belum aktif di sini. Jalankan SQL <b>202612290069_akurasi_sku_qty.sql</b> di Supabase, lalu Refresh.</div>':'';
 function gridStyle(n){return `style="--n:${Math.min(Math.max(n,1),4)}"`}
 function storeCard(s){const pv=s.total?Math.round(100*s.done/s.total):0;
  return `<div class="store-card st-${escapeHTML(s.status||'NONE').replace(/\s+/g,'_')}"><div class="sc-head"><div><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(s.code)} • ${escapeHTML(s.area||'')}</small></div>${chip(s.status,s.status==='BELUM SO'?'BELUM SO':undefined)}</div>
  <div class="sc-line"><span>${n(s.done)} / ${n(s.total)} item selesai (SO berjalan)</span><b>${pv}%</b></div><div class="bar"><span style="width:${pv}%"></span></div></div>`;
 }
 function analyticsRows(rows){
- return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td>${accCell(a.sku)}${accCell(a.qty)}<td class="num">${PA(a.val)}</td><td class="num">${signed(r.net_qty_diff)}</td><td class="num">${rp(r.abs_value)}</td></tr>`}).join('');
+ return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td>${accCell(a.sku,subSkuT(r.appr_tally,r.appr_total))}${accCell(a.qty,subQtyT(apprQty(r)))}<td class="num">${PA(a.val)}</td><td class="num">${signed(r.net_qty_diff)}</td><td class="num">${rp(r.abs_value)}</td></tr>`}).join('');
 }
 function barHTML(v){const x=v===null||v===undefined?0:Math.round(v*100);return `<div class="bar mini-bar"><span style="width:${x}%"></span></div>`}
 function areaRows(rows){
@@ -652,8 +668,8 @@ async function showDashboard(){
  if(d.tab==='kpi'){
   body=`<div class="sec-title">Ringkasan Operasional <small>Periode: ${escapeHTML(rangeSummary(d.range))}</small></div>
   <div class="kpis">
-   ${kpi('o',L_SKU,PA(a.sku),`${n(k.appr_tally)} dari ${n(k.appr_total)} item cocok (SO APPROVED)`)}
-   ${kpi('g',L_QTY,PA(a.qty),`Selisih ${n(k.appr_abs_qty)} dari ${n(k.appr_sys_qty)} pcs stok sistem (SO APPROVED)`)}
+   ${kpi('o',L_SKU,PA(a.sku),`<span class="acc-sub">${subSku(k.appr_tally,k.appr_total)}<i>SO APPROVED</i></span>`)}
+   ${kpi('g',L_QTY,PA(a.qty),`<span class="acc-sub">${subQty(apprQty(k))}<i>SO APPROVED</i></span>`)}
    ${kpi('o','Akurasi Nilai',PA(a.val),'Akurasi nilai persediaan (SO APPROVED)')}
    ${kpi('a','SO Approved',`${n(k.so_approved)} / ${n(tot)}`,`${n(k.so_submitted)} SO menunggu validasi SPV`)}
   </div>
@@ -686,7 +702,7 @@ async function showDashboard(){
   const areaList=areaRows(rows);
   body=`<div class="sec-title">Akurasi per Area <small>${escapeHTML(rangeSummary(d.range))}</small></div>
   <div class="tablewrap"><table class="fit"><thead><tr><th>Area</th><th class="num">Toko</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th></tr></thead><tbody>
-  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td>${accCell(x.sku)}${accCell(x.qty)}<td class="num">${PA(x.val)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
+  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td>${accCell(x.sku,subSkuT(m.appr_tally,m.appr_total))}${accCell(x.qty,subQtyT(apprQty(m)))}<td class="num">${PA(x.val)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
   </tbody></table></div>
   <div class="sec-title">Akurasi per Toko</div>
   <div class="tablewrap"><table class="fit"><thead><tr><th>Toko</th><th>Area</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th><th class="num">Net Qty</th><th class="num">Value Loss</th></tr></thead><tbody>${analyticsRows(rows)||'<tr><td colspan="10" class="empty">Belum ada data pada periode ini.</td></tr>'}</tbody></table></div>
@@ -2317,7 +2333,7 @@ function drawValRows(){
  const body=$('#vBody');if(!body)return;
  const q=(v.listQ||'').trim().toLowerCase(),wait=byTypeTab('val',v.wait||[]).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
  const w=$('#vWait');if(w)w.innerHTML=wait.length?`<details class="note info small v-wait"><summary><b>${n(wait.length)} ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO belum di-Submit toko</b>, jadi belum bisa divalidasi</summary>${wait.slice(0,30).map(r=>`<div><b>${escapeHTML(r.store_name)}</b> · <span class="mono">${escapeHTML(r.no)}</span> · ${CYC_LAB[r.status]}</div>`).join('')}${wait.length>30?`<div>dan ${n(wait.length-30)} SO lain</div>`:''}</details>`:'';
- const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><br><small class="muted">${n(r.variance||0)} variance</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
+ const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><small class="acc-sub">${subSkuT(r.tally||0,(r.tally||0)+(r.variance||0))}</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}${accSHTML(r.id,v.acc?.[r.id],1)}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
  body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
 }
 CHG['v-status']=el=>{state.validation.status=el.value;drawValRows()};
@@ -2373,7 +2389,7 @@ async function loadValidation(){
    <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
    <td><textarea class="input reason-in" rows="${Math.min(3,Math.ceil(reason.length/28)||1)}" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" title="${escapeHTML(reason)}" ${editable?'':'disabled'}>${escapeHTML(reason)}</textarea></td></tr>`};
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
- <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),'pcs selisih dibanding stok sistem')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
+ <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(tally,complete)}</span>`)}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),accSHTML(v.cycle,v.accQ?.[v.cycle]))}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
  ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
  ${editable&&variance>0?reasonAllHTML(sum,v):''}
  ${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
@@ -3173,7 +3189,7 @@ function gcovRowHTML(t,g,run,canMark){
  return `<div class="gcov-row ${t.key?'':'all'} ${on?'on':''}">
   <button class="gcov-main" data-act="gcov-team" data-key="${escapeHTML(t.key)}" aria-pressed="${on}"><span class="gcov-tt"><b>${nm}</b><b class="${p===100?'pt-ok':''}">${run?p+'%':''}</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>
-   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}`:''}</small>${run&&t.acc?.dinilai?`<small class="gcov-acc">Akurasi: SKU <b class="${accCls(accOf67(t.acc))}">${accP(t.acc)}</b> · QTY <b class="${accCls(t.acc.qty)}">${PA(t.acc.qty)}</b></small>`:''}</button>
+   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}`:''}</small>${run&&t.acc?.dinilai?`<small class="gcov-acc">Akurasi: SKU <b class="${accCls(accOf67(t.acc))}">${accP(t.acc)}</b> (${n(t.acc.tally)} / ${n(t.acc.dinilai)} item) · QTY <b class="${accCls(t.acc.qty)}">${PA(t.acc.qty)}</b>${t.acc.sys==null?'':` (selisih ${n(t.acc.abs)} / ${n(t.acc.sys)} pcs)`}</small>`:''}</button>
   ${run?`<div class="gcov-poses">${POS.map(cell).join('')}</div>`:''}${run&&t.key&&(canMark||t.mark)?`<div class="gcov-act"><small class="${t.fin?'pt-ok':'muted'}">${t.fin?`✓ Selesai ${markTime(t.mark)}${t.mark.by?' · '+escapeHTML(t.mark.by):''}${Number(t.mark.kosong)?`. ${n(t.mark.kosong)} kolom kosong dihitung 0 saat Submit`:''}`:t.mark?'Ada item baru atau kolom dipindah sesudah ditandai. Periksa, lalu tandai lagi.':'Sudah selesai menghitung? Kolom tanpa barang boleh tetap kosong.'}</small>${canMark?teamDoneBtn(g.cycle,t.key,t.mark,t.pos.reduce((a,k)=>a+t.total-(Number(t.isi[k])||0),0)):''}</div>`:''}</div>`;
 }
 /* ---------- v67: akurasi live Grand SO ----------
@@ -3195,10 +3211,10 @@ function accHTML(a,d){
  const x=a.semua,p=accOf67(x),live=['COUNTING','RECOUNT'].includes(d.status),name=k=>k.slice(2);
  const wait=Object.entries(a.menunggu||{}).sort((m,q)=>q[1]-m[1]).map(([k,v])=>`${escapeHTML(name(k))} ${n(v)}`).join(', ');
  const cell=(l,v,sub='',f='')=>f?`<button type="button" class="acc-cell" data-act="gcov-filter" data-v="${f}"><small>${l}</small><b>${v}</b><span>${sub}</span></button>`:`<div class="acc-cell"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
- const tunggu=x.dinilai&&x.qty==null&&x.qty_min?`Muncul setelah ${n(x.qty_min)} item dinilai`:'pcs selisih dibanding stok sistem';
+ const tunggu=x.dinilai&&x.qty==null&&x.qty_min?`Muncul setelah ${n(x.qty_min)} item dinilai`:`<span class="acc-sub">${x.dinilai?subQty(x):subQty()}</span>`;
  const head=(f,l,val,sub)=>`<div class="acc-num" data-acc="${f}"><small>${l}</small><b class="${accCls(val)}">${PA(val)}</b><span>${sub}</span></div>`;
- return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><div class="acc-two">${head('sku',L_SKU,p,x.dinilai?`${n(x.tally)} cocok dari ${n(x.dinilai)} item`:'item cocok dibanding item dihitung')}${head('qty',L_QTY,x.qty,tunggu)}</div>
-   <span>${live?'<span class="acc-live"><i></i>Live</span> ':''}${x.dinilai?'Dari item yang sudah selesai dihitung semua timnya.':'Muncul setelah ada item yang selesai dihitung semua timnya.'} ${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span>${a.version<69&&canManage()?'<div class="note warning small">by QTY per tim dan untuk akun toko aktif setelah SQL <b>202612290069_akurasi_sku_qty.sql</b> dijalankan.</div>':''}</div>
+ return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><div class="acc-two">${head('sku',L_SKU,p,`<span class="acc-sub">${subSku(x.tally,x.dinilai)}</span>`)}${head('qty',L_QTY,x.qty,tunggu)}</div>
+   <span>${live?'<span class="acc-live"><i></i>Live</span> ':''}${x.dinilai?'Dari item yang sudah selesai dihitung semua timnya.':'Muncul setelah ada item yang selesai dihitung semua timnya.'} ${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span>${a.version===69&&canManage()?SQL76_NOTE:''}${a.version<69&&canManage()?'<div class="note warning small">by QTY per tim dan untuk akun toko aktif setelah SQL <b>202612290069_akurasi_sku_qty.sql</b> dijalankan.</div>':''}</div>
   <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.nilai==null?'':cell('Akurasi Nilai',PA(x.nilai),'berdasarkan HPP')}</div></section>`;
 }
 let covLive=null; // {cid,timer,sig}
@@ -4338,7 +4354,7 @@ async function showSummary(){
  <div class="card"><div class="card-head"><div><h3 class="mono">${escapeHTML(d.no||'SO')}</h3><p class="muted small">${d.so_type==='PARTIAL'?'PARTIAL':'GRAND'} · ${fmtDate(d.planned_date||(d.started_at||'').slice(0,10))} · ${escapeHTML(d.store_name||'')}</p></div>
   <div class="row">${chip(d.status)}${d.archived?chip('APPROVED','Detail di arsip'):''}</div></div>
   <div class="sum-meta small muted">Mulai ${fmtDT(d.started_at)} · Submit ${fmtDT(d.submitted_at)} · Approve ${fmtDT(d.approved_at)}${d.approved_by?` oleh ${escapeHTML(d.approved_by)}`:''}</div></div>
- <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(id),'pcs selisih dibanding stok sistem')}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
+ <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(Number(s.tally)||0,done)}</span>`)}${mini('g',L_QTY,accQHTML(id),accSHTML(id))}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
  ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}${mini('','Nilai Sistem',rp(s.sys_value),'')}${mini('r','Kurang',rp(s.missing_value),'nilai')}${mini('g','Lebih',rp(s.surplus_value),'nilai')}</div>`:''}
  <div id="acc69"></div>${driveCard}
  <div id="arcBox"></div>
