@@ -1715,3 +1715,67 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 .nb-team[hidden]{display:none}
 .nb-modal .modal-foot{flex-wrap:wrap}
 .gcov-num .link-btn{padding:0}
+
+/* v65: tim selesai */
+.pt-dones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:10px}
+.pt-done{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.pt-done.ok{border-color:#a7f3d0;background:#ecfdf5}
+.pt-done b{overflow-wrap:anywhere}
+.pt-done small{display:block;color:var(--muted)}
+.pt-done .btn,.gcov-act .btn{flex:none}
+.gcov-act{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 8px 2px;border-top:1px solid var(--line)}
+/* v65: aplikasi terpasang */
+.install-steps{margin:0;padding-left:20px;display:grid;gap:8px}
+.tabbar,.app-sheet{display:none}
+@media print{.tabbar,.app-sheet{display:none!important}}
+@media(display-mode:standalone){html,body{overscroll-behavior-y:contain}}
+@media(max-width:760px){
+ .sidebar{display:none}
+ .topbar{flex-wrap:nowrap;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:#4338ca;color:#fff;border:0;backdrop-filter:none;z-index:40}
+ .topbar .titles{min-width:0;flex:1}
+ .topbar .titles h1{color:#fff;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-text-fill-color:currentColor}
+ .topbar .titles p,.topbar .sys:not(.off),.topbar [data-act="logout"],.topbar [data-act="app-reset"],.topbar .install-btn{display:none}
+ .topbar .top-actions{flex-wrap:nowrap;gap:6px;width:auto;flex:none;margin:0}
+ .topbar .btn.pill{min-height:40px;padding:0 12px;background:rgba(255,255,255,.14);border-color:transparent;color:#fff;box-shadow:none}
+ .topbar .sys.off{white-space:nowrap}
+ .content{padding:12px 12px calc(84px + env(safe-area-inset-bottom))}
+ .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:50;display:grid;grid-template-columns:repeat(5,1fr);background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+ .tabbar button{position:relative;display:grid;justify-items:center;align-content:center;gap:2px;height:60px;border:0;background:none;color:#64748b;font-size:11.5px;font-weight:600;-webkit-tap-highlight-color:transparent}
+ .tabbar button.on{color:#4338ca}
+ .tabbar .nbadge{position:absolute;top:5px;left:calc(50% + 6px);display:inline-grid}
+ body:has(input:not([type=checkbox]):not([type=radio]):focus) .tabbar{display:none}
+ .app-sheet{position:fixed;inset:0;z-index:950;display:flex;align-items:flex-end;background:rgba(15,23,42,.5)}
+ .sheet{width:100%;max-height:85vh;overflow:auto;background:#fff;border-radius:18px 18px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+ .sheet-who{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+ .sheet-who>div:nth-child(2){flex:1;min-width:0}
+ .sheet-who b,.sheet-who small{display:block;overflow-wrap:anywhere}
+ .sheet-who small{color:var(--muted)}
+ .sheet-who .avatar{background:#4338ca;color:#fff}
+ .sheet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+ .sheet-grid button{position:relative;display:grid;justify-items:center;align-content:center;gap:4px;min-height:78px;padding:8px 4px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font-size:12px;font-weight:600}
+ .sheet-grid button.on{border-color:#4338ca;color:#4338ca}
+ .sheet-grid i{font-style:normal;font-size:20px;line-height:1}
+ .sheet-grid .nbadge{position:absolute;top:6px;right:6px;display:inline-grid}
+ .sheet-foot{display:flex;gap:8px;margin-top:12px}
+ .sheet-foot .btn{flex:1;min-height:44px}
+ .toast,.upd-banner{bottom:calc(74px + env(safe-area-inset-bottom))}
+ .input,input.input,select.input,textarea.input{font-size:16px}
+ /* Counting: tiap item menjadi kartu, tidak perlu geser ke samping */
+ #countTable,#countTable tbody{display:block;min-width:0;width:100%}
+ #countTable thead,#countTable colgroup{display:none}
+ #countTable tbody tr[data-sku]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px;border-bottom:8px solid #f5f0ea;background:#fff}
+ #countTable tbody tr[data-sku] td{display:block;padding:0;border:0;background:none;text-align:left}
+ #countTable tbody tr[data-sku] td.nm,#countTable tbody tr[data-sku] td:nth-child(7){grid-column:1/-1}
+ #countTable tbody tr[data-sku] td:nth-child(7){order:3}
+ #countTable td:nth-child(2)::before,#countTable td:nth-child(3)::before,#countTable td:nth-child(4)::before,#countTable td:nth-child(5)::before{display:block;margin-bottom:3px;font-size:12px;font-weight:600;color:var(--muted)}
+ #countTable td:nth-child(2)::before{content:'Display'}
+ #countTable td:nth-child(3)::before{content:'Reject'}
+ #countTable td:nth-child(4)::before{content:'Rak Utama'}
+ #countTable td:nth-child(5)::before{content:'Rak Cadangan'}
+ #countTable td.total::before{content:'Total ';font-weight:600;color:var(--muted)}
+ #countTable .st-cell{text-align:right!important}
+ #countTable .pos-wrap .count-num{height:44px;font-size:17px}
+ #countTable .pos-wrap .calc-btn{width:40px;min-width:40px;flex:0 0 40px;height:44px;font-size:16px}
+ #countTable .noteval{height:42px;font-size:16px}
+ #countTable td.nm .nbadge-c{font-size:13px}
+}

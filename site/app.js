@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v064';
+export const APP_VERSION='20261229-v065';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','add_items','put_items','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','put_items','team_done','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -215,6 +215,81 @@ CHG['rng']=async el=>{
  await rangeRefresh(p);
 };
 
+/* ---------- v65: aplikasi terpasang di HP / tablet / komputer ----------
+   sw.js menyimpan file aplikasi supaya terbuka cepat. Data SO tidak pernah disimpan di sana: selalu dari server. */
+let installEvt=null;
+const isInstalled=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(/macintosh/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+function installBtnHTML(cls){return isInstalled()?'':`<button type="button" class="${cls} install-btn" data-act="app-install">⤓ Pasang aplikasi</button>`}
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e});
+addEventListener('appinstalled',()=>{installEvt=null;$$('.install-btn').forEach(x=>x.remove());toast('Aplikasi SO sudah terpasang.')});
+ACT['app-install']=async()=>{
+ $('#appSheet')?.remove();
+ if(installEvt){const e=installEvt;installEvt=null;e.prompt();await e.userChoice.catch(()=>{});return}
+ const li=isIOS()?['Buka alamat aplikasi ini di <b>Safari</b>.','Tekan tombol <b>Bagikan</b> (kotak dengan panah ke atas).','Pilih <b>Tambah ke Layar Utama</b>, lalu <b>Tambah</b>.']
+  :/android/i.test(navigator.userAgent)?['Buka alamat aplikasi ini di <b>Chrome</b>.','Tekan menu <b>⋮</b> di kanan atas.','Pilih <b>Instal aplikasi</b> atau <b>Tambahkan ke layar utama</b>.']
+  :['Buka alamat aplikasi ini di <b>Chrome</b> atau <b>Edge</b>.','Klik ikon <b>Instal</b> di ujung kanan kolom alamat, atau menu <b>⋮</b> lalu <b>Instal</b>.'];
+ nbModal('installModal','Pasang aplikasi SO','Sekali saja di setiap perangkat',`<ol class="install-steps">${li.map(x=>`<li>${x}</li>`).join('')}</ol><p class="small muted">Setelah terpasang, buka dari ikon <b>SO Tigalapan</b>. Versi baru masuk otomatis, tidak perlu pasang ulang.</p>`);
+};
+if('serviceWorker' in navigator&&isSecureContext)addEventListener('load',()=>{
+ navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(r=>{
+  const urls=performance.getEntriesByType('resource').map(x=>x.name).filter(u=>u.startsWith('https://esm.sh/'));
+  r.active?.postMessage({type:'CACHE',urls});
+ }).catch(()=>{});
+});
+// Tanpa internet: jangan tampilkan halaman login seolah-olah akun keluar.
+const netDown=e=>navigator.onLine===false||/failed to fetch|networkerror|load failed|fetch failed/i.test(e?.message||'');
+const hasLogin=()=>{try{return Object.keys(localStorage).some(k=>/^sb-.*-auth-token$/.test(k))}catch(e){return false}};
+function offlineView(){
+ let k=0;try{for(const key of Object.keys(localStorage))if(key.startsWith('tsiSO_draft_'))k+=draftPending(key.slice(12))}catch(e){}
+ wrap(`<section class="lg-bg"><div class="lg-card"><div class="lg-brand"><img class="lg-logo" src="logo.png" alt="Tigalapan"/><div><strong>Tigalapan Indonesia</strong><span>Stock Opname System</span></div></div><h1 class="lg-title">Tidak ada internet</h1><p class="lg-sub">Akun Anda tetap masuk. Aplikasi terbuka lagi saat internet kembali.${k?` <b>${n(k)} hitungan</b> yang belum terkirim masih aman di perangkat ini.`:''}</p><button class="lg-submit" type="button" id="offRetry">Coba lagi</button></div></section>`);
+ const go=()=>{removeEventListener('online',go);location.reload()};
+ addEventListener('online',go);$('#offRetry').onclick=go;
+}
+// Tombol kembali di HP: tutup menu atau jendela dulu, lalu ke halaman sebelumnya.
+// Jendela yang terbuka punya satu langkah riwayat sendiri ({ov:1}), jadi "kembali" tidak keluar dari aplikasi.
+const overlays=()=>$$('#appSheet,.modal-bg').filter(x=>x.isConnected);
+const hist=(how,o)=>{try{history[how]({soPage:state.page,...o},'')}catch(e){}};
+function navPush(){
+ const h=history.state;if(h?.soPage===state.page)return;
+ hist(h?.soPage&&!h.ov?'pushState':'replaceState');
+}
+new MutationObserver(()=>{
+ if(!state.me)return;
+ const open=overlays().length,h=history.state;
+ if(open&&!h?.ov)hist('pushState',{ov:1});
+ else if(!open&&h?.ov)setTimeout(()=>{const x=history.state;if(x?.ov&&x.soPage===state.page&&!overlays().length)history.back()},60);
+}).observe(document.body,{childList:true});
+addEventListener('popstate',e=>{
+ if(!state.me)return;
+ const top=overlays().pop();
+ if(top){
+  if(top.id==='appSheet')top.remove();else top.querySelector('.modal-head .x')?.click();
+  if(overlays().length)hist('pushState',{ov:1});
+  return;
+ }
+ const p=e.state?.soPage;if(p&&PAGE[p]&&p!==state.page)goPage(p);
+});
+const TAB_ICON={dashboard:'<path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/>',schedule:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',count:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 9l2 2 4-4M8 16h8"/>',coverage:'<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',validation:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',more:'<path d="M4 7h16M4 12h16M4 17h16"/>'};
+const tabSvg=k=>`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TAB_ICON[k]}</svg>`;
+const TAB_NAME={dashboard:'Dashboard',schedule:'Jadwal',count:'Counting',coverage:'Cakupan',validation:'Validasi'};
+function paintTabbar(){
+ const el=$('#tabbar');if(!el)return;
+ const main=state.me.role==='store'?['dashboard','schedule','count','coverage']:['schedule','count','coverage','validation'],b=state.badges||{};
+ el.innerHTML=main.map(k=>`<button type="button" class="${state.page===k?'on':''}" data-act="tab-go" data-p="${k}" ${state.page===k?'aria-current="page"':''}>${tabSvg(k)}<span>${TAB_NAME[k]}</span>${b[k]?`<b class="nbadge">${n(b[k])}</b>`:''}</button>`).join('')+`<button type="button" class="${main.includes(state.page)?'':'on'}" data-act="tab-more" aria-haspopup="dialog">${tabSvg('more')}<span>Menu</span></button>`;
+}
+ACT['tab-go']=async el=>{$('#appSheet')?.remove();scrollTo(0,0);await goPage(el.dataset.p)};
+ACT['sheet-close']=()=>$('#appSheet')?.remove();
+ACT['tab-more']=async()=>{
+ if($('#appSheet')){$('#appSheet').remove();return}
+ const ov=document.createElement('div');ov.id='appSheet';ov.className='app-sheet';ov.setAttribute('role','dialog');ov.setAttribute('aria-label','Menu');
+ ov.innerHTML=`<div class="sheet"><div class="sheet-who"><div class="avatar">${escapeHTML(ini(state.me.name||state.me.email))}</div><div><b>${escapeHTML(state.me.name||state.me.email)}</b><small>${ROLE_LABEL[state.me.role]} · ${state.me.role==='store'?escapeHTML(labelStore(state.me.store_code)):'Semua area'} · ${APP_VERSION.split('-').pop()}</small></div><button type="button" class="x" data-act="sheet-close" aria-label="Tutup">×</button></div>
+  <div class="sheet-grid">${menu().map(([id,t,ic])=>`<button type="button" class="${state.page===id?'on':''}" data-act="tab-go" data-p="${id}"><i>${ic}</i><span>${t}</span>${state.badges[id]?`<b class="nbadge">${n(state.badges[id])}</b>`:''}</button>`).join('')}</div>
+  <div class="sheet-foot">${installBtnHTML('btn outline')}<button class="btn outline" data-act="logout">Keluar</button></div></div>`;
+ ov.addEventListener('click',e=>{if(e.target===ov)ov.remove()});
+ document.body.appendChild(ov);
+};
+
 /* ---------- auth & shell ---------- */
 function loginView(message=''){
  state.me=null;
@@ -234,6 +309,7 @@ function loginView(message=''){
   <div class="lg-divider"><span>atau</span></div>
   <button class="lg-link" id="forgotBtn" type="button">Lupa password?</button>
   <button class="lg-ghost" id="signUpBtn" type="button">Daftar akun baru</button>
+  ${installBtnHTML('lg-ghost')}
   <p class="lg-foot">Akun baru perlu diaktifkan Admin sebelum dapat digunakan.</p>
  </div></section>`);
  $('#pwToggle').addEventListener('click',()=>{const i=$('#password');const show=i.type==='password';i.type=show?'text':'password';$('#pwToggle').setAttribute('aria-label',show?'Sembunyikan password':'Tampilkan password')});
@@ -242,9 +318,10 @@ function loginView(message=''){
  $('#signUpBtn').addEventListener('click',async()=>{const email=$('#email').value.trim(),password=$('#password').value;if(!email||password.length<6){toast('Isi email dan password minimal 6 karakter.',true);return}const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.href.split('?')[0]}});toast(error?error.message:'Pendaftaran diproses. Minta Admin mengaktifkan akun.',!!error)});
 }
 async function start(){
- const {data:{user}}=await sb.auth.getUser();if(!user){loginView();return}
+ const {data:{user},error}=await sb.auth.getUser();
+ if(!user){if(netDown(error))return offlineView();loginView();return}
  try{state.me=await rpc('me');state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';state.page='dashboard';await refreshDashboard();shell();await render();startPresence();startSync();startV50()}
- catch(ex){loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
+ catch(ex){if(netDown(ex))return offlineView();loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
 }
 const PAGE={
  dashboard:['Dashboard','Ringkasan operasional Stock Opname'],
@@ -285,10 +362,10 @@ function shell(){
  </aside>
  <main class="main">
   <header class="topbar"><div class="titles"><h1 id="topTitle"></h1><p id="topSubtitle"></p></div>
-   <div class="top-actions"><div class="presence-wrap"><button class="btn pill" data-act="presence-toggle" title="Siapa yang sedang aktif">👥 <b id="presN">0</b> aktif</button><div class="presence-panel hidden" id="presPanel"></div></div><span class="sys" id="sysPill"><i></i>System Online</span><button class="btn pill" data-act="refresh" title="Muat ulang data dari server">↻ Refresh</button>${isAdmin()?'<button class="btn pill ghost" data-act="app-reset" title="Muat ulang seluruh aplikasi">⟲ Reset</button>':''}<button class="btn pill ghost" data-act="logout">Keluar</button></div>
+   <div class="top-actions"><div class="presence-wrap"><button class="btn pill" data-act="presence-toggle" title="Siapa yang sedang aktif">👥 <b id="presN">0</b> aktif</button><div class="presence-panel hidden" id="presPanel"></div></div><span class="sys" id="sysPill"><i></i>System Online</span><button class="btn pill" data-act="refresh" title="Muat ulang data dari server">↻ Refresh</button>${isAdmin()?'<button class="btn pill ghost" data-act="app-reset" title="Muat ulang seluruh aplikasi">⟲ Reset</button>':''}${installBtnHTML('btn pill')}<button class="btn pill ghost" data-act="logout">Keluar</button></div>
   </header>
   <div class="content" id="content"></div>
- </main></section>`);
+ </main></section><nav class="tabbar" id="tabbar" aria-label="Menu utama"></nav>`);
  $('#collapseBtn').onclick=()=>$('#app').classList.toggle('collapsed');
 }
 // Refresh: bersihkan cache di memori, muat ulang profil, toko, dan dashboard dari server
@@ -304,7 +381,7 @@ async function softRefresh(){
 }
 ACT['refresh']=async()=>{try{await softRefresh();await render();toast('Data diperbarui dari server')}catch(ex){toast(ex.message,true)}};
 ACT['app-reset']=()=>{location.reload()};
-ACT['logout']=async()=>{stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
+ACT['logout']=async()=>{$('#appSheet')?.remove();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
  for(const [id,title,icon,section] of menu()){
   if(section!==last){html+=`<div class="nav-sec">${section}</div>`;last=section}
@@ -312,13 +389,16 @@ function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const 
   html+=`<button data-page="${id}" class="${state.page===id?'active':''}" title="${title}"><span class="ico">${icon}</span><span class="lbl">${title}</span>${cnt}</button>`;
  }
  el.innerHTML=html;
+ paintTabbar();
  paintNavPresence();
- el.querySelectorAll('[data-page]').forEach(b2=>b2.onclick=async()=>{state.page=b2.dataset.page;state.validation.open=false;if(state.ba)state.ba.open=null;state.count.open=false;state.count.sel=new Set();await render()});
+ el.querySelectorAll('[data-page]').forEach(b2=>b2.onclick=()=>goPage(b2.dataset.page));
 }
+async function goPage(page){state.page=page;state.validation.open=false;if(state.ba)state.ba.open=null;state.count.open=false;state.count.sel=new Set();await render()}
 const loadingHTML=(t='Memuat data…')=>`<div class="card loading-card"><span class="spinner"></span>${t}</div>`;
 async function render(){
  if(!state.me)return;
  if(state.page!=='count')leaveCountChannel();
+ navPush();
  const m=PAGE[state.page]||PAGE.dashboard;$('#topTitle').textContent=m[0];$('#topSubtitle').textContent=m[1];
  const quiet=!!state.quiet;state.quiet=false;
  if(!quiet)$('#content').innerHTML=loadingHTML();
@@ -1510,7 +1590,7 @@ ACT['c-bulk-del']=async()=>{
  state.count.sel=new Set();await render();
 };
 function uploadPanelHTML(s){
- return `<details class="card up-panel" id="upPanel" open><summary><b>⬆ Upload Inventory</b><span class="muted small">Ganti inventory aktif toko. SO yang sudah SUBMITTED tidak ikut berubah.</span></summary>
+ return `<details class="card up-panel" id="upPanel" ${innerWidth>760?'open':''}><summary><b>⬆ Upload Inventory</b><span class="muted small">Ganti inventory aktif toko. SO yang sudah SUBMITTED tidak ikut berubah.</span></summary>
   <div class="up-body">
    ${canManage()?`<select class="input select" data-change="up-store">${storeOptions(state.store,false)}</select>`:`<span class="chip blue"><i></i>${escapeHTML(labelStore(state.store))}</span>`}
    <label class="dropzone"><b>⬆ Pilih File CSV Inventory Summary</b><small>Name - Variant, Category, Ending. Pencocokan inventory menggunakan Nama Item. Kolom SKU di file tidak diperlukan. Cost dan Harga Retail opsional.</small><input type="file" id="fileInput" accept=".csv,text/csv" data-change="file-pick"/></label>
@@ -1527,24 +1607,28 @@ async function loadCount(cid){
  const sch=(state.count.cycles||[]).find(r=>r.id===id);
  if(sch?.status==='SCHEDULED')return countStart(schedArg(sch));
  const q=state.count;
- const grandSO=sch?.so_type==='GRAND';if(!grandSO&&G61_FILTERS.has(q.filter))q.filter='ALL';
+ const grandSO=sch?.so_type==='GRAND';
  const ptReq=ptRpc('pos_team_get',{p_cycle:id});ptReq.catch(()=>{});
  if(q.teamCid!==id){q.teamCid=id;let saved=null;try{saved=localStorage.getItem('tsiSO_team_'+id)}catch(e){}
   q.team=saved||q.team||'';
   // v58: PIC yang namanya sama dengan tim/POS item langsung melihat item timnya.
-  if(saved===null&&!q.team&&sch?.team_map?.length){q.pt=await ptReq;q.team=ptItemTeam(sch,ptPic(id))}}
- const [data,pt]=await Promise.all([G61_FILTERS.has(q.filter)?g61CountPage(id,q):rpc('count_page',{p_cycle:id,p_offset:q.offset,p_limit:50,p_search:q.search,p_filter:q.filter,p_team:q.team||null}),ptReq]);q.data=data;q.pt=pt;countLastFetchedAt=Date.now();joinCountChannel(id);
+  q.filter='ALL';
+  if(saved===null&&!q.team){q.pt=await ptReq;q.team=ptItemTeam(sch,ptPic(id))}}
+ const [data,pt,marks]=await Promise.all([countPage(id,q,grandSO),ptReq,grandSO?g65Marks(id):{}]);
+ if(isKTeam(q.team)&&!ptKTeams(pt,data.teams).some(t=>'K:'+t.name===q.team)){q.team='';q.offset=0;return loadCount(id)} // tim dihapus / dipindah
+ q.data=data;q.pt=pt;q.marks=marks;countLastFetchedAt=Date.now();joinCountChannel(id);
  const edit=data.status==='COUNTING'||data.status==='RECOUNT';
  const keepUp=$('#upPanel');
  const back=state.me.role!=='store'?`<div class="crumb"><button class="btn ghost" data-act="count-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store))}</span></div>`:'';
- const options=[['ALL','Semua Item'],...(grandSO&&g61State!==false?[['EMPTY','Belum diisi sama sekali'],['NEED','Selisih belum beralasan']]:[]),['PENDING',grandSO?'Masih ada kolom kosong':'Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']].map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
+ const kTeams=ptKTeams(pt,data.teams),tview=teamView(q);
+ const options=(tview?[['ALL','Semua Item'],['EMPTY','Belum diisi tim ini'],['PART','Sebagian kolom tim ini'],['DONE','Kolom tim ini lengkap'],...(grandSO?[['NEED','Selisih belum beralasan']]:[]),['SELISIH','Status Selisih'],['TALLY','Status Tally']]:[['ALL','Semua Item'],...(grandSO&&g61State!==false?[['EMPTY','Belum diisi sama sekali'],['NEED','Selisih belum beralasan']]:[]),['PENDING',grandSO?'Masih ada kolom kosong':'Belum Lengkap'],['DONE','Sudah Lengkap'],['SELISIH','Status Selisih'],['TALLY','Status Tally']]).map(([v,l])=>`<option value="${v}" ${v===q.filter?'selected':''}>${l}</option>`).join('');
  const teams=data.teams||[];
- const teamSel=teams.length?`<select id="countTeam" class="input" data-change="count-team" title="Tim / POS perangkat ini (tersimpan di perangkat)"><option value="">Semua Tim / POS</option>${teams.map(t=>`<option value="${escapeHTML(t)}" ${t===q.team?'selected':''}>${escapeHTML(t)}</option>`).join('')}</select>`:'';
+ const teamSel=teams.length||kTeams.length?`<select id="countTeam" class="input" data-change="count-team" title="Tim / POS perangkat ini (tersimpan di perangkat)"><option value="">Semua Tim / POS</option>${teams.map(t=>`<option value="${escapeHTML(t)}" ${t===q.team?'selected':''}>${escapeHTML(t)}</option>`).join('')}${kTeams.map(t=>`<option value="K:${escapeHTML(t.name)}" ${'K:'+t.name===q.team?'selected':''}>${escapeHTML(t.name)} · kolom ${escapeHTML(POS.filter(([k])=>t.pos.includes(k)).map(x=>x[1]).join(', '))}</option>`).join('')}</select>`:'';
  const locked=ptLocked(pt?.teams),pic=locked?ptPic(id):'';
  const mine=locked?'':myPos();
  const posSel=locked?'':edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
- $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit)}<div class="card">
+ $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit,data,marks)}<div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${data.status==='COUNTING'&&nb63State!==false?btn('＋ Barang baru','nb-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
   ${edit&&grand&&g61State!==false?'<div class="note info small"><b>Isi yang ada barangnya saja.</b> Tidak perlu mengetik 0. Kolom yang kosong dihitung 0 saat Submit.</div>':''}
   <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
@@ -1887,6 +1971,58 @@ async function g61Rpc(name,args){
  try{const d=await rpc(name,args);g61State=true;return d}
  catch(ex){if(!rpcMissing(ex,name))throw ex;g61State=false;state.online=true;return null}
 }
+/* v65: tim yang hanya memegang kolom (misalnya POS 3 = Display) juga bisa dipilih di filter.
+   Nilainya 'K:nama'. Itemnya semua item SO; "Belum diisi" hanya melihat kolom milik tim itu. */
+const isKTeam=t=>String(t||'').startsWith('K:');
+const ptKTeams=(pt,itemTeams=[])=>(pt?.teams||[]).filter(t=>t.pos?.length&&!(itemTeams||[]).some(x=>ptSame(x,t.name)));
+const teamView=q=>!!q.team&&g62State!==false&&(isKTeam(q.team)||ptLocked(q.pt?.teams));
+async function countPage(id,q,grand){
+ if(teamView(q)){
+  if(q.filter==='PENDING')q.filter='EMPTY';
+  if(['EMPTY','PART','DONE','NEED'].includes(q.filter)){
+   const d=await g62Rpc({p_cycle:id,p_team:isKTeam(q.team)?q.team:'T:'+q.team,p_filter:q.filter,p_search:q.search,p_offset:q.offset,p_limit:50});
+   if(d)return {...d,teams:d.teams.filter(t=>t.kind==='ITEM'&&t.name).map(t=>t.name)};
+   q.filter='ALL';
+  }
+ }else{
+  if(q.filter==='PART')q.filter='PENDING';
+  if(!grand&&q.filter==='EMPTY')q.filter='PENDING';
+  if(!grand&&q.filter==='NEED')q.filter='ALL';
+  if(G61_FILTERS.has(q.filter)&&!isKTeam(q.team))return g61CountPage(id,q);
+ }
+ return rpc('count_page',{p_cycle:id,p_offset:q.offset,p_limit:50,p_search:q.search,p_filter:q.filter,p_team:isKTeam(q.team)?null:q.team||null});
+}
+/* v65: tanda tim selesai (Grand). Kolom kosong milik tim itu berarti tidak ada barangnya; angkanya tidak diubah. */
+let g65State=null; // false = SQL 065 belum dijalankan
+async function g65Rpc(name,args){
+ if(g65State===false)return null;
+ try{const d=await rpc(name,args);g65State=true;return d}
+ catch(ex){if(!rpcMissing(ex,name))throw ex;g65State=false;state.online=true;return null}
+}
+const g65Marks=async id=>(await g65Rpc('team_marks',{p_cycle:id}).catch(()=>null))?.marks||{};
+const markTime=m=>new Date(m.at).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+ACT['team-done']=async el=>{
+ const {id,key,on}=el.dataset,name=key.slice(2)||'Tanpa tim',set=on==='1';
+ if(set){
+  if(countHasDirty())await flushCountDirty();
+  const pend=draftPending(id);if(pend)throw Error(`${n(pend)} item di perangkat ini belum terkirim. Tunggu sampai "✓ Semua hitungan tersimpan", lalu tandai lagi.`);
+  const k=Number(el.dataset.kosong)||0;
+  if(!confirm(`Tandai ${name} selesai?\n\n${k?`${n(k)} kolom milik tim ini masih kosong. Kolom kosong berarti tidak ada barangnya dan dihitung 0 saat Submit.`:'Kolom yang kosong dihitung 0 saat Submit.'}\n\nAngka tetap bisa diubah, dan tanda ini bisa dibuka lagi.`))return;
+ }
+ const d=await g65Rpc('team_done',{p_cycle:id,p_key:key,p_on:set});
+ if(!d)throw Error('Jalankan SQL 202612290065_tim_selesai.sql di Supabase, lalu Refresh.');
+ toast(set?`${name} ditandai selesai.`:`${name} dibuka lagi.`);
+ if(state.page==='coverage')await showGrandCov();else await loadCount();
+};
+const teamDoneBtn=(id,key,m,kosong)=>m?.valid?btn('Buka lagi','team-done','ghost sm',{id,key,on:0}):btn('✓ Tandai selesai','team-done','outline sm',{id,key,on:1,kosong:kosong||0});
+function ptDoneHTML(cid,pt,data,marks){
+ if(g65State===false||!isGrandCount())return '';
+ const items=data.teams||[],keys=[...items.map(x=>['T:'+x,x,null]),...ptKTeams(pt,items).map(t=>['K:'+t.name,t.name,t.pos])];
+ if(!keys.length)return '';
+ const pic=ptPic(cid),g=pt.progress||{};
+ return `<div class="pt-dones">${keys.map(([key,name,pos])=>{const m=marks[key],mine=!pic?state.me.role!=='store':ptSame(name,pic);
+  return `<div class="pt-done ${m?.valid?'ok':''}"><span><b>${escapeHTML(name)}</b><small>${m?.valid?`✓ Selesai ${markTime(m)}${m.by?' · '+escapeHTML(m.by):''}`:m?'Ada perubahan sesudah ditandai, periksa lagi':'Belum ditandai selesai'}</small></span>${mine?teamDoneBtn(cid,key,m,pos?pos.reduce((a,k)=>a+(Number(g.total)||0)-(Number(g[k])||0),0):0):''}</div>`}).join('')}</div>`;
+}
 async function g61CountPage(id,q){
  const d=await g61Rpc('grand_coverage',{p_cycle:id,p_team:q.team?'T:'+q.team:'',p_filter:q.filter,p_search:q.search,p_offset:q.offset,p_limit:50});
  if(d)return {...d,teams:d.teams.filter(t=>t.kind==='ITEM'&&t.name).map(t=>t.name)};
@@ -1894,10 +2030,10 @@ async function g61CountPage(id,q){
 }
 // true = sudah ditangani di sini; false = SQL 061 belum ada, pakai alur lama.
 async function g61Submit(cid){
- const d=await g61Rpc('grand_coverage',{p_cycle:cid,p_limit:1});if(!d)return false;
- const late=d.teams.filter(t=>t.kosong>0),list=late.slice(0,8).map(t=>`   - ${t.name||'Tanpa tim'}: ${n(t.kosong)} dari ${n(t.total)} item`).join('\n')+(late.length>8?`\n   - dan ${n(late.length-8)} tim lain`:'');
+ const [d,marks]=await Promise.all([g61Rpc('grand_coverage',{p_cycle:cid,p_limit:1}),g65Marks(cid)]);if(!d)return false;
+ const late=d.teams.filter(t=>t.kosong>0&&!marks[t.key]?.valid),list=late.slice(0,8).map(t=>`   - ${t.name||'Tanpa tim'}: ${n(t.kosong)} dari ${n(t.total)} item`).join('\n')+(late.length>8?`\n   - dan ${n(late.length-8)} tim lain`:'');
  const q=state.count;
- if(!confirm(`Submit Grand SO?\n\n• Total item: ${n(d.total)}\n• Sudah diisi: ${n(d.total-d.kosong)}\n• Belum diisi sama sekali: ${n(d.kosong)}${d.kosong_stok?` (${n(d.kosong_stok)} di antaranya punya stok di sistem dan akan tercatat SELISIH)`:''}${list?`\n\nBelum diisi per tim:\n${list}`:''}\n\nKolom yang kosong dihitung 0. Pastikan semua tim selesai dan semua perangkat sudah "✓ Semua hitungan tersimpan". Setelah Submit, counting dikunci.\n\nOK = Submit sekarang.${d.kosong?'\nBatal = lihat item yang belum diisi.':''}`)){
+ if(!confirm(`Submit Grand SO?\n\n• Total item: ${n(d.total)}\n• Sudah diisi: ${n(d.total-d.kosong)}\n• Belum diisi sama sekali: ${n(d.kosong)}${d.kosong_stok?` (${n(d.kosong_stok)} di antaranya punya stok di sistem dan akan tercatat SELISIH)`:''}${list?`\n\nTim yang belum ditandai selesai dan masih punya item kosong:\n${list}`:''}\n\nKolom yang kosong dihitung 0. Pastikan semua tim selesai dan semua perangkat sudah "✓ Semua hitungan tersimpan". Setelah Submit, counting dikunci.\n\nOK = Submit sekarang.${d.kosong?'\nBatal = lihat item yang belum diisi.':''}`)){
   if(d.kosong){Object.assign(q,{filter:'EMPTY',search:'',team:'',offset:0});await loadCount()}
   return true;
  }
@@ -2649,9 +2785,9 @@ function ptPic(cid){
 }
 const ptMine=(k,pic)=>!!pic&&ptOwners(k).some(x=>ptSame(x,pic));
 const ptCan=(k,pic)=>!ptOwners(k).length||ptMine(k,pic)||(!pic&&state.me.role!=='store');
-const ptItemTeam=(sch,pic)=>pic?(sch?.team_map||[]).find(t=>ptSame(t.name,pic))?.name||'':'';
+const ptItemTeam=(sch,pic)=>!pic||pic==='*'?'':(sch?.team_map||[]).find(t=>ptSame(t.name,pic))?.name||(ptTeams().some(t=>t.name===pic&&t.pos?.length)?'K:'+pic:'');
 
-function ptPanelHTML(cid,pt,edit){
+function ptPanelHTML(cid,pt,edit,data={},marks={}){
  if(!pt||!edit)return '';
  if(!ptLocked(pt.teams))return `<div class="card pt-panel pt-empty"><span class="small muted">Kolom hitung belum dibagi per tim/PIC.</span>${btn('🔒 Bagi kolom per tim','pt-edit','outline')}</div>`;
  const pic=ptPic(cid),g=pt.progress||{},store=state.me.role==='store';
@@ -2659,12 +2795,13 @@ function ptPanelHTML(cid,pt,edit){
  return `<div class="card pt-panel">
   <div class="pt-head"><b>🔒 Pembagian kolom hitung</b>${who}${btn('Atur tim','pt-edit','outline')}</div>
   ${pic||!store?'':`<div class="pt-ask"><b>Siapa yang memakai perangkat ini?</b><div class="row">${pt.teams.map(t=>`<button class="btn primary" data-act="pt-iam" data-name="${escapeHTML(t.name)}">${escapeHTML(t.name)}</button>`).join('')}</div><small>Pilih sekali saja. SO berikutnya dengan nama yang sama langsung terbuka.</small></div>`}
-  <div class="pt-tiles">${POS.map(([k,l])=>{const o=ptOwners(k,pt.teams),done=Number(g[k])||0,tot=Number(g.total)||0;
-   return `<div class="pt-tile ${ptMine(k,pic)?'mine':''}"><div class="pt-t"><b>${l}</b><span class="small ${tot&&done>=tot?'pt-ok':'muted'}">${n(done)}/${n(tot)} terisi</span></div>
+  <div class="pt-tiles">${POS.map(([k,l])=>{const o=ptOwners(k,pt.teams),done=Number(g[k])||0,tot=Number(g.total)||0,fin=o.length&&o.every(x=>Object.entries(marks).some(([key,m])=>m.valid&&ptSame(key.slice(2),x)));
+   return `<div class="pt-tile ${ptMine(k,pic)?'mine':''}"><div class="pt-t"><b>${l}</b><span class="small ${fin||tot&&done>=tot?'pt-ok':'muted'}">${fin?'✓ selesai · ':''}${n(done)}/${n(tot)} terisi</span></div>
     <select class="input" data-change="pt-move" data-pos="${k}" aria-label="Pindahkan kolom ${l}">
      ${o.length>1?`<option value="" selected>${escapeHTML(o.join(' + '))}</option>`:''}
      ${pt.teams.map(t=>`<option value="=${escapeHTML(t.name)}" ${o.length===1&&o[0]===t.name?'selected':''}>${escapeHTML(t.name)}</option>`).join('')}
      <option value="*" ${o.length?'':'selected'}>Semua tim (tidak dikunci)</option><option value="+">+ Tim / PIC lain…</option></select></div>`}).join('')}</div>
+  ${ptDoneHTML(cid,pt,data,marks)}
  </div>`;
 }
 async function ptPick(name){
@@ -2672,7 +2809,7 @@ async function ptPick(name){
  const cid=state.count.data.cycle_id;
  ptPut('tsiSO_pic_'+cid,name);if(name!=='*'&&state.me.role==='store')ptPut('tsiSO_pic',name);
  const sch=(state.count.cycles||[]).find(r=>r.id===cid),q=state.count;
- if(sch?.team_map?.length){q.team=ptItemTeam(sch,name);q.offset=0;ptPut('tsiSO_team_'+cid,q.team)}
+ q.team=ptItemTeam(sch,name);q.offset=0;ptPut('tsiSO_team_'+cid,q.team);
  await loadCount();
 }
 CHG['pt-pic']=async el=>ptPick(el.value);
@@ -2836,7 +2973,7 @@ async function loadAudit(){
 }
 
 /* ---------- Mulai ---------- */
-(async()=>{const {data:{session}}=await sb.auth.getSession();if(session)await start();else loginView()})();
+(async()=>{const {data:{session}}=await sb.auth.getSession();if(session)await start();else if(navigator.onLine===false&&hasLogin())offlineView();else loginView()})();
 
 /* ---------- Cakupan Item (v56): satu tampilan sederhana ----------
    Kartu angka = tombol filter, satu jalan untuk Lewati (panduan "Barang tidak ada"), tindakan massal hanya
@@ -2936,17 +3073,17 @@ async function g62Rpc(args){
 }
 const gcovPct=(done,total)=>total?Math.floor(100*done/total):0; // 100% hanya bila benar-benar semua
 // Satu baris ringkasan: tim / semua tim, jumlah SKU, progres, lalu progres tiap posisi hitung.
-function gcovRowHTML(t,g,run){
- const on=g.team===t.key,done=t.total-t.kosong,p=gcovPct(done,t.total),nm=escapeHTML(t.key?(t.name||'Tanpa tim'):'Semua tim');
+function gcovRowHTML(t,g,run,canMark){
+ const on=g.team===t.key,done=t.total-t.kosong,p=t.fin?100:gcovPct(done,t.total),nm=escapeHTML(t.key?(t.name||'Tanpa tim'):'Semua tim');
  const cell=([k,l])=>{
   if(t.pos.length&&!t.pos.includes(k))return `<span class="gcov-pos off"><small>${l}</small><b>—</b></span>`;
-  const f=Number(t.isi[k])||0,q=gcovPct(f,t.total),sel=on&&g.filter==='NO_'+k;
+  const f=Number(t.isi[k])||0,q=t.fin||t.posFin?.[k]?100:gcovPct(f,t.total),sel=on&&g.filter==='NO_'+k;
   return `<button class="gcov-pos ${sel?'on':''}" data-act="gcov-pos" data-key="${escapeHTML(t.key)}" data-pos="${k}" aria-pressed="${sel}" title="Lihat SKU yang belum terisi di ${l}"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(t.total)}</span></button>`};
  return `<div class="gcov-row ${t.key?'':'all'} ${on?'on':''}">
   <button class="gcov-main" data-act="gcov-team" data-key="${escapeHTML(t.key)}" aria-pressed="${on}"><span class="gcov-tt"><b>${nm}</b><b class="${p===100?'pt-ok':''}">${run?p+'%':''}</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>
    <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}`:''}</small></button>
-  ${run?`<div class="gcov-poses">${POS.map(cell).join('')}</div>`:''}</div>`;
+  ${run?`<div class="gcov-poses">${POS.map(cell).join('')}</div>`:''}${run&&t.key&&(canMark||t.mark)?`<div class="gcov-act"><small class="${t.fin?'pt-ok':'muted'}">${t.fin?`✓ Selesai ${markTime(t.mark)}${t.mark.by?' · '+escapeHTML(t.mark.by):''}${Number(t.mark.kosong)?`. ${n(t.mark.kosong)} kolom kosong dihitung 0 saat Submit`:''}`:t.mark?'Ada item baru atau kolom dipindah sesudah ditandai. Periksa, lalu tandai lagi.':'Sudah selesai menghitung? Kolom tanpa barang boleh tetap kosong.'}</small>${canMark?teamDoneBtn(g.cycle,t.key,t.mark,t.pos.reduce((a,k)=>a+t.total-(Number(t.isi[k])||0),0)):''}</div>`:''}</div>`;
 }
 async function showGrandCov(){
  const c=state.cov,g=c.g,store=state.me.role==='store';
@@ -2958,11 +3095,15 @@ async function showGrandCov(){
  const head=body=>`${covTabsHTML()}<div class="card filter-card"><div class="filters">
    ${store?`<span class="chip blue">${escapeHTML(labelStore(c.store))}</span>`:`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`}${body}</div></div>`;
  if(!g.cycle){$('#content').innerHTML=head('')+`<div class="card empty">Belum ada ${tl} yang terjadwal atau berjalan di ${escapeHTML(labelStore(c.store)||c.store)}.</div>`;return}
+ const marksReq=c.tab==='GRAND'?g65Marks(g.cycle):Promise.resolve({});
  const d=await g62Rpc({p_cycle:g.cycle,p_team:g.team,p_filter:g.filter,p_search:g.search,p_offset:g.offset,p_limit:50});
  if(!d){$('#content').innerHTML=head('')+'<div class="card"><div class="note warning">Cakupan per tim belum aktif. Admin perlu menjalankan SQL <b>202612280061_grand_isi_ringan.sql</b> lalu <b>202612280062_cakupan_per_pos.sql</b> di Supabase, lalu Refresh.</div></div>';return}
  if(g.team&&!d.teams.some(t=>t.key===g.team)){gcovReset();return showGrandCov()} // tim diganti / dipindah
- g.data=d;
- const s=d.summary,team=d.teams.find(t=>t.key===g.team),run=d.status!=='SCHEDULED',done=d.total-d.kosong,p=gcovPct(done,d.total);
+ g.data=d;const marks=await marksReq;
+ d.teams.forEach(t=>{t.mark=marks[t.key];t.fin=!!t.mark?.valid});
+ const allFin=d.teams.length>0&&d.teams.every(t=>t.fin),posFin=Object.fromEntries(POS.map(([k])=>{const o=d.teams.filter(t=>t.pos.includes(k));return [k,o.length>0&&o.every(t=>t.fin)]}));
+ const canMark=c.tab==='GRAND'&&g65State!==false&&['COUNTING','RECOUNT'].includes(d.status);
+ const s=d.summary,team=d.teams.find(t=>t.key===g.team),run=d.status!=='SCHEDULED',done=d.total-d.kosong,p=allFin?100:gcovPct(done,d.total);
  const cnt={...s,LUAR:d.luar},s0={PART:d.total-d.kosong-d.lengkap};
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
  const more=['TALLY','NEED',...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
@@ -2973,9 +3114,9 @@ async function showGrandCov(){
  $('#content').innerHTML=head(`<select class="input select gcov-cycle" data-change="gcov-cycle" aria-label="${tl}">${list.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===g.cycle?'selected':''}>${escapeHTML(r.no||'SO')} · ${CYC_LAB[r.status]}</option>`).join('')}</select>
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?'dari SKU yang lengkap':'','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?'dari SKU yang lengkap':'','o')}</div>
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
-  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi},...d.teams].map(t=>gcovRowHTML(t,g,run)).join('')}</div>
+  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,fin:allFin,posFin},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
   ${d.teams.length?'':'<p class="small muted">SO ini tidak dibagi per tim. Pembagian diatur di Create Schedule (Bagi per Tim / POS) atau lewat Bagi kolom per tim di Counting.</p>'}
   <h4 class="gcov-h">Daftar SKU${team?` · ${escapeHTML(team.name||'Tanpa tim')}`:''}${g.filter.startsWith('NO_')?` · ${GCOV_LABEL[g.filter]}`:''}</h4>
   <div class="cov-tiles">${tile('ALL','')}${tile('EMPTY','a')}${tile('PART','b')}${tile('DONE','g')}${tile('SELISIH','o')}</div>
