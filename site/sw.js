@@ -31,7 +31,7 @@ self.addEventListener('fetch',e=>{
  const own=u.origin===self.location.origin;
  if(own&&q.mode==='navigate'){
   e.respondWith((async()=>{
-   try{const r=await limit(fetch(u.href,{cache:'no-cache'}),5000);if(r.ok)e.waitUntil(put('./',r.clone()));return r}
+   try{const r=await limit(fetch(u.href,{cache:'no-cache'}),2500);if(r.ok)e.waitUntil(put('./',r.clone()));return r}
    catch(x){return await caches.match('./')||fetch(q)}
   })());return;
  }

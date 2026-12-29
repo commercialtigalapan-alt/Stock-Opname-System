@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v069';
+export const APP_VERSION='20261229-v070';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -56,14 +56,17 @@ async function reportRpc(name,args={}){
  reportPending.set(key,req);
  return req;
 }
-const rpc=async(name,args={})=>{busy(1);try{
+// v70: pembaruan di belakang layar (live, perubahan dari perangkat lain) tidak menyalakan garis loading.
+let silentNow=0;
+const silently=async f=>{silentNow++;try{return await f()}finally{silentNow--}};
+const rpc=async(name,args={})=>{const show=!silentNow;if(show)busy(1);try{
  const {data,error}=await sb.rpc('tsi_so_'+name,args);
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
  if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
  else if(name==='save_counts'||name==='save_row_with_status'||name==='save_pos'||name==='save_pos_team')invalidateReportCache();
  return data;
-}finally{busy(-1)}};
+}finally{if(show)busy(-1)}};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const isoUTC=d=>d.toISOString().slice(0,10);
 state.dash.range=newRange();state.sch.range=newRange();state.exp.range={...newRange(),kind:'d30'};
@@ -318,10 +321,11 @@ function loginView(message=''){
  $('#signUpBtn').addEventListener('click',async()=>{const email=$('#email').value.trim(),password=$('#password').value;if(!email||password.length<6){toast('Isi email dan password minimal 6 karakter.',true);return}const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.href.split('?')[0]}});toast(error?error.message:'Pendaftaran diproses. Minta Admin mengaktifkan akun.',!!error)});
 }
 async function start(){
- const {data:{user},error}=await sb.auth.getUser();
- if(!user){if(netDown(error))return offlineView();loginView();return}
- try{state.me=await rpc('me');state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';state.page='dashboard';await refreshDashboard();shell();await render();startPresence();startSync();startV50()}
- catch(ex){if(netDown(ex))return offlineView();loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
+ const {data:{session},error}=await sb.auth.getSession();
+ if(!session){if(netDown(error))return offlineView();loginView();return}
+ try{const meReq=rpc('me');state.page='dashboard';dashReqs().forEach(p=>p.catch(()=>{}));badgeCounts('').catch(()=>{});
+  state.me=await meReq;state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';shell();await render();startPresence();startSync();startV50()}
+ catch(ex){if(netDown(ex))return offlineView();if(/^PGRST30/.test(ex.code||''))return loginView('Sesi berakhir. Silakan masuk lagi.');loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
 }
 const PAGE={
  dashboard:['Dashboard','Ringkasan operasional Stock Opname'],
@@ -403,7 +407,7 @@ async function render(){
  const quiet=!!state.quiet;state.quiet=false;
  if(!quiet)$('#content').innerHTML=loadingHTML();
  try{
-  await loadBadges();updateNav();
+  updateNav();loadBadges().then(updateNav);state.cov.g.openAt=0;
   if(state.page==='dashboard')await showDashboard();
   if(state.page==='schedule')await showSchedule();
   if(state.page==='count')await showCount();
@@ -616,22 +620,25 @@ function chartTabHTML(d,rows,trend){
   <div class="card chart-card"><div class="card-head"><div><h3>Nilai Selisih per Toko</h3><p class="muted small">Kekurangan dan kelebihan stok pada SO APPROVED.</p></div></div>${valHTML}</div>
  </div>`;
 }
-async function showDashboard(){
- const d=state.dash;await refreshDashboard();
-  const [from,to]=rangeBounds(d.range);
+// v70: semua data Dashboard diminta sekaligus, bukan satu per satu
+function dashReqs(){
+ const d=state.dash,[from,to]=rangeBounds(d.range);
  const spanDays=(from&&to)?(new Date(to)-new Date(from))/864e5:null;
  d.bucket=spanDays==null?'month':spanDays<=31?'day':spanDays<=180?'week':spanDays<=730?'month':'year';
  const wantChart=d.tab==='chart';
- const [kpiRpc,analytics,trend]=await Promise.all([
+ return [
   reportRpc('kpi',{p_store:d.store||null,p_type:d.type||null,p_from:from,p_to:to}),
   reportRpc('store_analytics',{p_type:d.type||null,p_from:from,p_to:to}),
-  wantChart?reportRpc('accuracy_trend',{p_type:d.type||null,p_from:from,p_to:to,p_bucket:d.bucket}):Promise.resolve([])]);
+  wantChart?reportRpc('accuracy_trend',{p_type:d.type||null,p_from:from,p_to:to,p_bucket:d.bucket}):Promise.resolve([]),
+  d.tab==='kpi'?reportRpc('rotation_dashboard'):Promise.resolve([]),refreshDashboard()];
+}
+async function showDashboard(){
+ const d=state.dash,[kpiRpc,analytics,trend,rotation]=await Promise.all(dashReqs());
  const spvs=[...new Set(analytics.flatMap(spvOf).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
  if(d.spv&&!spvs.includes(d.spv))d.spv='';
  const bySpv=r=>!d.spv||spvOf(r).includes(d.spv);
  if(d.store&&!analytics.some(r=>r.code===d.store&&bySpv(r)))d.store='';
  const rows=analytics.filter(r=>bySpv(r)&&(!d.store||r.code===d.store));
- const rotation=d.tab==='kpi'?await reportRpc('rotation_dashboard'):[];
  const codes=new Set(rows.map(r=>r.code));
  const cards=state.dashboard.filter(s=>codes.has(s.code));
  // KPI: tanpa filter memakai RPC kpi; dengan filter SPV/toko dijumlahkan dari baris toko terpilih.
@@ -820,9 +827,8 @@ async function showSchedule(){
  const rows=assignNo(listRaw);
  sc.rows=rows;
  const gIds=rows.filter(r=>r.so_type==='GRAND'&&r.status!=='APPROVED').map(r=>r.id);
- const meta=gIds.length?(await g53Rpc('cycle_meta',{p_cycles:gIds}).catch(()=>null))||{}:{};
  const ptIds=rows.filter(r=>['SCHEDULED','COUNTING','RECOUNT'].includes(r.status)).map(r=>r.id);
- const ptMap=ptIds.length?(await ptRpc('pos_team_list',{p_cycles:ptIds}).catch(()=>null))||{}:{};
+ const [meta,ptMap]=(await Promise.all([gIds.length?g53Rpc('cycle_meta',{p_cycles:gIds}).catch(()=>null):null,ptIds.length?ptRpc('pos_team_list',{p_cycles:ptIds}).catch(()=>null):null])).map(x=>x||{});
  const created=sc.justCreated;
  if(created && rows.some(r=>r.id===created.id)){sc.folders=sc.folders||{};sc.folders[created.store]=true}
  // v52: SO yang sudah selesai (APPROVED) tidak ditampilkan di Create Schedule agar daftar tetap pendek.
@@ -1518,15 +1524,13 @@ ACT['b-save']=async()=>{
 async function showCount(){
  const c=state.count;
  if(state.me.role==='store'){
-  await refreshDashboard();
-  const t=await countTarget();
+  const [t]=await Promise.all([countTarget(),refreshDashboard()]);
   if(!t)return countStart(current());
   if(t.status==='SCHEDULED')return countStart(schedArg(t));
   return loadCount(t.id);
  }
  if(c.open){
-  await refreshDashboard();
-  const t=await countTarget();
+  const [t]=await Promise.all([countTarget(),refreshDashboard()]);
   if(!t){c.open=false;return showCount()}
   if(t.status==='SCHEDULED')return countStart(schedArg(t));
   return loadCount(t.id);
@@ -3133,17 +3137,22 @@ function accHTML(a,d){
 }
 let covLive=null; // {cid,timer,sig}
 function covLiveStop(){if(covLive){clearInterval(covLive.timer);covLive=null}}
-function covLiveStart(cid,sig){
- if(covLive?.cid===cid){if(sig)covLive.sig=sig;return}
+function covLiveStart(cid){
+ if(covLive?.cid===cid)return;
  covLiveStop();
- const me=covLive={cid,sig,busy:false,timer:setInterval(async()=>{
+ const me=covLive={cid,sig:'',next:0,busy:false,timer:setInterval(async()=>{
   if(!state.me||state.page!=='coverage'||state.cov.tab!=='GRAND'||state.cov.g.cycle!==cid||state.cov.skipMode)return covLiveStop();
-  if(me.busy||document.visibilityState==='hidden'||isTypingAny()||modalOpen()||$('#appSheet'))return;
+  if(me.busy||Date.now()<me.next||document.visibilityState==='hidden'||isTypingAny()||modalOpen()||$('#appSheet'))return;
   me.busy=true;
   try{
    const r=await sb.rpc('tsi_so_grand_pulse',{p_cycle:cid});
    if(r.error||covLive!==me||isTypingAny())return;
-   if(r.data!==me.sig)await showGrandCov({live:true});
+   if(r.data===me.sig)return;
+   // Sidik ini dibaca SEBELUM datanya, supaya hitungan yang masuk di tengah tidak terlewat.
+   // Bila server sedang lambat, jeda berikutnya otomatis lebih panjang (paling lama 20 detik).
+   const t=Date.now();me.sig=r.data;
+   try{await silently(()=>showGrandCov({live:true}))}catch(e){me.sig='';throw e}
+   me.next=Date.now()+Math.min(20000,(Date.now()-t)*5);
   }catch(e){}finally{me.busy=false}
  },5000)};
 }
@@ -3151,8 +3160,10 @@ let gcovSeq=0;
 async function showGrandCov({live=false}={}){
  const seq=++gcovSeq,stale=()=>seq!==gcovSeq||state.page!=='coverage'||state.cov.tab==='ITEM'||state.cov.skipMode;
  const c=state.cov,g=c.g,store=state.me.role==='store';
- const open=live&&g.open?g.open:assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store&&OPEN_ST.includes(r.status));
- if(stale())return;g.open=open;
+ // Ganti tim, filter, halaman, atau cari: daftar SO yang baru dimuat dipakai lagi.
+ const reuse=!!g.open&&g.openStore===c.store&&(live||Date.now()-(g.openAt||0)<60000);
+ const open=reuse?g.open:assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store&&OPEN_ST.includes(r.status));
+ if(stale())return;g.open=open;g.openStore=c.store;if(!reuse)g.openAt=Date.now();
  // Pertama dibuka: tab yang punya SO berjalan, Grand didahulukan.
  if(!c.tab){const has=(t,f)=>open.some(r=>soTypeOf(r)===t&&f(r)),run=r=>r.status!=='SCHEDULED';c.tab=has('GRAND',run)?'GRAND':has('PARTIAL',run)?'PARTIAL':'GRAND'}
  const tl=c.tab==='GRAND'?'Grand SO':'Partial SO',list=open.filter(r=>soTypeOf(r)===c.tab);
@@ -3162,24 +3173,27 @@ async function showGrandCov({live=false}={}){
  if(!g.cycle){covLiveStop();$('#content').innerHTML=head('')+`<div class="card empty">Belum ada ${tl} yang terjadwal atau berjalan di ${escapeHTML(labelStore(c.store)||c.store)}.</div>`;return}
  const marksReq=c.tab==='GRAND'?g65Marks(g.cycle):Promise.resolve({});
  const grand=c.tab==='GRAND';
- // Sidik diambil SEBELUM datanya, supaya hitungan yang masuk di tengah tidak terlewat.
- const sig=grand&&g67State!==false?await g67Rpc('grand_pulse',{p_cycle:g.cycle}).catch(()=>null):null;
  if(g.filter==='TUNGGU'&&(!grand||g67State===false))g.filter='ALL';
  const own=grand&&g67State&&ACC_FILTERS.has(g.filter); // daftar selisih/tally/menunggu memakai penilaian live
- const accReq=own?g67Rpc('grand_accuracy',{p_cycle:g.cycle,p_team:g.team,p_filter:g.filter,p_search:g.search,p_offset:g.offset,p_limit:50}).then(v=>({v}),ex=>({ex})):null;
+ const key=[g.cycle,g.team,g.filter,g.search,g.offset].join('|'),sch=list.find(r=>r.id===g.cycle)?.status==='SCHEDULED';
+ const askAcc=x=>g67Rpc('grand_accuracy',{p_cycle:g.cycle,p_team:g.team,...x});
+ // v70: angka akurasi dan daftar SKU diminta bersamaan. Status baris yang sudah pernah tampil ikut diminta sekaligus.
+ const known=!own&&g.rowKey===key?g.rowSkus:null;
+ const accReq=grand&&g67State!==false&&!sch?askAcc(own?{p_filter:g.filter,p_search:g.search,p_offset:g.offset,p_limit:50}:known?{p_skus:known}:{}).then(v=>({v}),ex=>({ex})):null;
  const d=await g62Rpc({p_cycle:g.cycle,p_team:g.team,p_filter:own?'ALL':g.filter,p_search:own?'':g.search,p_offset:own?0:g.offset,p_limit:own?1:50});
  if(stale())return;
  let acc=null;
- if(accReq){const z=await accReq;if(z.ex)throw z.ex;acc=z.v}
- else if(d&&grand&&g67State&&d.status!=='SCHEDULED')acc=await g67Rpc('grand_accuracy',{p_cycle:g.cycle,p_team:g.team,p_skus:d.items.map(x=>x.sku)}).catch(()=>null);
+ if(accReq){const z=await accReq;if(z.ex&&own)throw z.ex;acc=z.v||null}
  if(stale())return;
- if(live&&d&&d.status!==open.find(r=>r.id===g.cycle)?.status)return showGrandCov(); // sudah Submit / Recount: muat ulang daftar SO
+ if(reuse&&d&&d.status!==open.find(r=>r.id===g.cycle)?.status){g.openAt=0;g.open=null;return showGrandCov()} // sudah Submit / Recount: muat ulang daftar SO
  if(d&&acc){
   if(own){d.items=acc.items;d.total_filtered=acc.total_filtered}
   else d.items.forEach(x=>{const t=acc.status_item[x.sku];if(t){x.st=t.st;x.total=t.total}});
   Object.assign(d.summary,acc.ringkas);d.selisih=acc.semua.selisih;d.teams.forEach(t=>{const v=acc.tim[t.key];if(v){t.acc=v;t.selisih=v.selisih}});
  }
- if(grand&&d&&g67State&&['COUNTING','RECOUNT'].includes(d.status))covLiveStart(g.cycle,sig);else covLiveStop();
+ // Saat baru dibuka sidiknya kosong, jadi cek pertama menyamakan data sekali tanpa terlihat.
+ if(grand&&d&&g67State&&['COUNTING','RECOUNT'].includes(d.status))covLiveStart(g.cycle);else covLiveStop();
+ if(d&&!own){g.rowKey=key;g.rowSkus=d.items.map(x=>x.sku)}
  if(!d){$('#content').innerHTML=head('')+'<div class="card"><div class="note warning">Cakupan per tim belum aktif. Admin perlu menjalankan SQL <b>202612280061_grand_isi_ringan.sql</b> lalu <b>202612280062_cakupan_per_pos.sql</b> di Supabase, lalu Refresh.</div></div>';return}
  if(g.team&&!d.teams.some(t=>t.key===g.team)){gcovReset();return showGrandCov()} // tim diganti / dipindah
  g.data=d;const marks=await marksReq;if(stale())return;
@@ -3209,11 +3223,18 @@ async function showGrandCov({live=false}={}){
   <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${more.map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
    ${team||g.filter!=='ALL'?btn('Tampilkan semua SKU','gcov-reset','ghost sm'):''}</div>
   <div class="tablewrap"><table class="gcov-table"><thead><tr><th>Item &amp; Warna</th><th>Status</th><th>Tim</th><th>Hitungan</th><th class="num">Total</th></tr></thead><tbody>
-  ${d.items.map(x=>`<tr><td class="nm">${nameBadge(x.name,x.category)}</td><td>${st(x)}</td><td>${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:'<span class="muted">—</span>'}</td><td class="small">${qty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
+  ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}</td><td>${st(x)}</td><td>${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:'<span class="muted">—</span>'}</td><td class="small">${qty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
   </tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?g.offset+1:0)}–${n(Math.min(g.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','gcov-prev','outline')}${btn('Berikutnya →','gcov-next','outline')}</div></div>
  </div>`;
  if(live){const w=$('.gcov-table')?.closest('.tablewrap');if(w)w.scrollLeft=keepX;scrollTo(0,keepY);markFresh()}
+ // Status live untuk baris yang baru sebagian terisi menyusul setelah halaman tampil.
+ const miss=acc&&!own?d.items.filter(x=>!acc.status_item[x.sku]&&x.isi!=='LUAR'&&(x.isi!=='EMPTY'||d.teams.some(t=>t.fin))&&x.total==null):[];
+ if(miss.length)silently(()=>askAcc({p_skus:miss.map(x=>x.sku)})).then(z=>{
+  if(!z||stale())return;
+  const tr=new Map($$('tr[data-gsku]').map(el=>[el.dataset.gsku,el]));
+  miss.forEach(x=>{const t=z.status_item[x.sku],el=tr.get(x.sku);if(!t||!el)return;x.st=t.st;x.total=t.total;el.children[1].innerHTML=st(x);el.lastElementChild.textContent=x.total==null?'—':n(x.total)});
+ }).catch(()=>{});
 }
 const G61_NOTE='Kosong saat Submit, dihitung 0'; // sama dengan tsi_so_g61_note() di SQL 061
 /* ---------- v63: barang baru — cek kenapa tidak terbaca, dan masukkan ke SO yang sudah dibuat ---------- */
@@ -3706,11 +3727,11 @@ function onRemoteChanged(p){
  syncTimer=setTimeout(()=>{syncTimer=null;refreshFromRemote()},400+Math.random()*spread);
 }
 async function refreshFromRemote(){
- try{await refreshDashboard()}catch(e){return}
+ try{await silently(refreshDashboard)}catch(e){return}
  const a=document.activeElement;
  const typing=!!(a&&a.closest&&a.closest('#content')&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
  if(typing||upRows.length)return;
- await quietRender();
+ await silently(quietRender);
 }
 function joinPresence(){
  presRetry=null;
@@ -4360,8 +4381,7 @@ async function showDrive(){
  try{d=await rpc('drive_status')}
  catch(e){if(sql050Missing(e))throw Error('Menu Arsip Google Drive membutuhkan SQL 050. Jalankan supabase/migrations/202612160050_sinkron_versi_drive.sql di Supabase.');throw e}
  const c=d.counts||{},adm=!!d.is_admin;
- const ar=await rpc('archive_stats').catch(()=>null);
- const auto=await rpc('auto_status').catch(()=>null);state.online=true;
+ const [ar,auto]=await Promise.all([rpc('archive_stats').catch(()=>null),rpc('auto_status').catch(()=>null)]);state.online=true;
  const folderUrl=`https://drive.google.com/drive/folders/${encodeURIComponent(d.root_folder_id||'')}`;
  const stale=d.enabled&&(!d.last_run_at||Date.now()-new Date(d.last_run_at).getTime()>3*3600000);
  const WHY={MENUNGGU_BA:'Ada selisih dan BA belum dibuat. Detail dihapus setelah BA selesai, diexport & dibersihkan.',MENUNGGU_BA_DIBERSIHKAN:'BA belum diexport & dibersihkan. Detail dihapus otomatis setelahnya.',DITAHAN_ADMIN:'Detail dikembalikan Admin. Dibersihkan lagi otomatis setelah 3 hari.',ADMIN_TOKEN_TIDAK_AKTIF:'Admin pembuat token sudah tidak aktif. Buat token baru.'};
