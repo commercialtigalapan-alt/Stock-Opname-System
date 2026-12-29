@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v073';
+export const APP_VERSION='20261229-v074';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -2370,8 +2370,8 @@ async function loadValidation(){
      ?`<td class="num"><input class="input count-num" data-change="val-field" data-f="${k}" type="number" min="0" step="1" inputmode="numeric" value="${x[k]??''}"/></td>`
      :`<td class="num">${x[k]==null?'—':n(x[k])}</td>`).join('')}
    <td class="num"><b>${x.total==null?'—':n(x.total)}</b></td>
-   <td class="st-cell">${statusCell(x.status,reason)}<span class="delta num">${delta}</span>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
-   <td><input class="input reason-in" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" value="${escapeHTML(reason)}" ${editable?'':'disabled'}/></td></tr>`};
+   <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
+   <td><textarea class="input reason-in" rows="${Math.min(3,Math.ceil(reason.length/28)||1)}" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" title="${escapeHTML(reason)}" ${editable?'':'disabled'}>${escapeHTML(reason)}</textarea></td></tr>`};
  $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),'item cocok / item dihitung')}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),'pcs selisih dibanding stok sistem')}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
  ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
@@ -2397,12 +2397,14 @@ decorateValRepeat(data);
 if(!v.accQ||!(v.cycle in v.accQ))accFill([v.cycle],v.accQ={});
 }
 ACT['val-clear']=async()=>{const v=state.validation;v.search='';v.filter='VARIANCE';v.offset=0;await loadValidation()};
+// Enter pada kolom Alasan = simpan, bukan baris baru.
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.target.matches?.('#valTable .reason-in')){e.preventDefault();e.target.blur()}});
 CHG['val-field']=async el=>{
  const tr=el.closest('tr[data-sku]');const v=state.validation;if(!tr||!v.data)return;
  // Kolom yang dikosongkan dianggap 0.
  const val=f=>{const q=tr.querySelector(`[data-f="${f}"]`)?.value??'';if(q!==''&&!/^\d+$/.test(q))throw Error('Qty harus bilangan bulat >=0.');return q===''?0:Number(q)};
  const sys=val('system');
- const note=tr.querySelector('.reason-in').value.trim();
+ const note=tr.querySelector('.reason-in').value.replace(/\s*\n\s*/g,' ').trim();
  tr.classList.add('row-saving');
  try{await rpc('validate_edit',{p_cycle:v.data.cycle_id,p_sku:tr.dataset.sku,p_system:sys,p_display:val('display'),p_reject:val('reject'),p_rak_utama:val('rak_utama'),p_rak_cadangan:val('rak_cadangan'),p_note:note});toast('Data item tersimpan');v.accQ=null;await loadValidation()}
  finally{tr.classList.remove('row-saving')}

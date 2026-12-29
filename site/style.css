@@ -1830,3 +1830,16 @@ button.acc-cell:hover{border-color:#fdba74}
 }
 @media screen and (max-width:1239px){.tablewrap:has(>#valTable){max-height:max(260px,calc(100vh - var(--topH,56px) - 24px));max-height:max(260px,calc(100dvh - var(--topH,56px) - 24px))}}
 @media screen and (max-width:760px){.tablewrap:has(>#valTable){max-height:max(260px,calc(100dvh - var(--topH,56px) - 96px))}}
+/* v74: kolom Status dan Alasan di Validasi */
+#valTable col.v-item{width:23%}#valTable col.v-system,#valTable col.v-total{width:6.5%}#valTable col.v-pos{width:7.75%}#valTable col.v-status{width:12%}#valTable col.v-reason{width:21%}
+#valTable .st-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 6px}
+#valTable .st-line .chip{white-space:nowrap}
+#valTable .st-cell .delta{display:inline-block;margin-left:auto;text-align:right;font-size:12.5px;font-weight:700}
+#valTable .delta.neg{color:#b91c1c}#valTable .delta.pos{color:#1d4ed8}
+#valTable .st-line .need-txt{order:2;flex-basis:100%;margin:0}
+#valTable .val-nilai{text-align:right}
+#valTable th:nth-child(8),#valTable td.st-cell{padding-left:12px;padding-right:12px}
+#valTable textarea.reason-in{display:block;resize:none;min-height:36px;max-height:66px;height:auto;line-height:1.35;padding:9px 10px;overflow:auto;white-space:pre-wrap;overflow-wrap:break-word;font-family:inherit;field-sizing:content}
+@media(max-width:1239px){#valTable{min-width:1000px}}
+@media(max-width:1439px){#valTable th:nth-child(8),#valTable td.st-cell{padding-left:6px;padding-right:6px}#valTable .st-line{gap:3px 4px}}
+#valTable thead th.num{padding-left:2px;overflow-wrap:normal;word-break:normal}
