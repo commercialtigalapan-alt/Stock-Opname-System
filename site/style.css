@@ -1709,3 +1709,9 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
 #builder .find-color i{width:16px;height:16px;border-radius:50%;border:1px solid #cbd5e1}
 #builder .find-color.on{border-color:#f97316;background:#fff7ed}
 #builder .find-color:disabled{opacity:.55;cursor:not-allowed}
+
+/* v64: item di luar SO */
+.nb-team{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-right:auto;font-size:13px}
+.nb-team[hidden]{display:none}
+.nb-modal .modal-foot{flex-wrap:wrap}
+.gcov-num .link-btn{padding:0}

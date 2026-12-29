@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261228-v063';
+export const APP_VERSION='20261229-v064';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','add_items','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','put_items','start','start_cycle','start_cycle_checked','submit','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -696,7 +696,7 @@ function schActions(r){
  if(r.status==='SCHEDULED'){
   a.push(btn('▶ Proses','sch-start','primary',{store:r.store_code,id:r.id}));
   a.push(btn('✎ Edit','sch-edit','outline',{id:r.id}));
-  if(r.so_type==='PARTIAL'&&nb63State!==false)a.push(btn('＋ Barang baru','nb-open','outline',{id:r.id}));
+  if((r.so_type==='PARTIAL'||!grandAllItems(r))&&nb63State!==false)a.push(btn('＋ Barang baru','nb-open','outline',{id:r.id}));
   a.push(btn('Hapus','sch-del','danger',{id:r.id}));
  }else if(r.status==='COUNTING'||r.status==='RECOUNT'){
   a.push(btn('Lanjut Counting','count-open','primary',{store:r.store_code,cycle:r.id}));
@@ -1309,8 +1309,10 @@ async function updatePreview(){
    info=await rpc('scope_preview',{p_store:store,p_type:b.type,p_rule:autoPendingRule(b)});
   }
  }catch(ex){err=ex.message}
+ const left=err?null:await nbLeft(b,info); // v64
  const gAll=b.scopeMode==='ALL'&&b.type==='GRAND'&&b.grand;
  if(state.builder!==b||seq!==b.previewSeq||!$('#bPreview'))return;
+ b.left=left;
  b.previewResult={store,mode:b.scopeMode,count:Number(info.count)||0,error:err};
  if(teamRes){teamRes.teams.forEach((t,i)=>{const el=$('#tc'+i);if(el)el.textContent=`${n(t.count)} item`})}
  const desc=gAll?'Grand SO: semua item inventory':b.scopeMode==='ALL'?'Otomatis dari sisa putaran SO toko':b.scopeMode==='SCOPE'?`${n(b.scope.cats.size)} category • ${n(b.scope.skus.size)} item satuan`:`${n(b.teams.length)} tim/POS`;
@@ -1318,7 +1320,8 @@ async function updatePreview(){
    <div class="prev-stats"><div><small>Toko</small><b>${escapeHTML(labelStore(store))}</b></div><div><small>Jenis</small><b>${b.type==='GRAND'?'Grand SO':'Partial SO'}</b></div><div><small>Tanggal</small><b>${fmtDate(date)}</b></div><div><small>Jam</small><b>${start||'—'}${end?' – '+end:''}</b></div></div>
    ${nbInvHTML(b)}
    <div class="prev-big"><small>item yang di-SO</small><b>${n(info.count)}</b><span>${desc}</span></div>
-   ${gAll?grandPreviewHTML(b.grand):''}${b.type==='GRAND'&&!gAll&&b.scopeMode!=='ALL'?'<div class="note info small">Grand SO: saat Proses semua item yang cocok dengan pilihan ini dimasukkan, tidak dibatasi putaran atau Partial SO.</div>':''}
+   ${nbLeftHTML(b)}
+   ${gAll?grandPreviewHTML(b.grand):''}${b.type==='GRAND'&&!gAll&&b.scopeMode!=='ALL'?'<div class="note info small">Grand SO: semua item yang cocok dengan pilihan ini masuk jadwal, tidak dibatasi putaran atau Partial SO. Barang yang di-upload sesudah disimpan ditambahkan lewat ＋ Barang baru.</div>':''}
    ${b.scopeMode==='TEAMS'&&teamRes?`<div class="team-summary">${teamRes.teams.map(t=>`<div><span>${escapeHTML(t.name)}</span><b>${n(t.count)} item</b></div>`).join('')}</div>`:''}
    ${err?`<div class="note warning">${escapeHTML(err)}</div>`:''}
    ${!err&&Number(info.count)===0?grandFree(b)?'<div class="note warning">Belum ada item yang dipilih. Centang minimal satu kategori.</div>':'<div class="note warning">Belum ada item yang bisa dijadwalkan dari pilihan ini. Periksa Cakupan Item, status riwayat, atau gunakan Lewati yang sah untuk item stok sistem 0 yang tidak ada fisiknya.</div>':''}
@@ -2964,12 +2967,13 @@ async function showGrandCov(){
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
  const more=['TALLY','NEED',...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
  const num=(l,v,sub,cls='')=>`<div class="gcov-num ${cls}"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
+ const luarBtn=Number(d.luar)>0&&nb64State!==false?`<button class="link-btn" data-act="nb-open" data-id="${escapeHTML(g.cycle)}">Lihat${['SCHEDULED','COUNTING'].includes(d.status)?' &amp; tambahkan':''}</button>`:'';
  const qty=x=>{const f=POS.filter(([k])=>x[k]!=null&&Number(x[k])!==0).map(([k,l])=>`${l} <b>${n(x[k])}</b>`);return f.join(' · ')||(POS.some(([k])=>x[k]!=null)?'0':'—')};
  const st=x=>x.isi==='LUAR'?'<span class="chip gray">Di luar SO ini</span>':x.reason&&x.reason===G61_NOTE?chip('RECOUNT','Dihitung 0 saat Submit'):x.isi==='EMPTY'?chip('BELUM','Belum diisi'):x.total==null?chip('COUNTING','Sebagian kolom'):chip(x.status);
  $('#content').innerHTML=head(`<select class="input select gcov-cycle" data-change="gcov-cycle" aria-label="${tl}">${list.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===g.cycle?'selected':''}>${escapeHTML(r.no||'SO')} · ${CYC_LAB[r.status]}</option>`).join('')}</select>
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?'dari SKU yang lengkap':'','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?'dari SKU yang lengkap':'','o')}</div>
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
   <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi},...d.teams].map(t=>gcovRowHTML(t,g,run)).join('')}</div>
   ${d.teams.length?'':'<p class="small muted">SO ini tidak dibagi per tim. Pembagian diatur di Create Schedule (Bagi per Tim / POS) atau lewat Bagi kolom per tim di Counting.</p>'}
@@ -3035,8 +3039,76 @@ async function nbStoreCard(){
  const box=$('#nbStore');if(!box||state.store!==store||!list)return;
  box.innerHTML=`<div class="card"><div class="card-head"><h3>Barang baru di SO yang sudah dibuat</h3>${btn('Cek barang','nb-check','outline',{store})}</div>${list.length?`<p class="small muted">SO ini dibuat sebelum barangnya ada di inventory, jadi barangnya belum ikut.</p>${list.map(x=>`<div class="nb-item"><div><b>${nbSoName(x)}</b><small>${NB_STATUS[x.status]||x.status}</small></div><div>${btn(`Lihat ${n(x.count)} item`,'nb-open','primary sm',{id:x.cycle_id})}</div></div>`).join('')}`:'<p class="small muted">Semua item inventory yang sesuai cakupan sudah masuk ke SO yang berjalan dan terjadwal.</p>'}</div>`;
 }
+/* ---------- v64: semua item inventory yang belum masuk SO, beserta sebab dan tim tujuannya ---------- */
+let nb64State=null; // null = belum dicoba, false = SQL 064 belum dijalankan
+async function nb64Rpc(name,args){
+ if(nb64State===false)return null;
+ try{const d=await rpc(name,args);nb64State=true;return d}
+ catch(ex){if(g51Missing(ex)){nb64State=false;state.online=true;return null}throw ex}
+}
+const NB_WHY={COCOK:'Sesuai pembagian',TANPA_KATEGORI:'Kategori kosong di Moka',KATEGORI:'Kategorinya tidak dipilih',WARNA:'Warnanya tidak dipilih',TERKUNCI:'Terkunci putaran Partial',SO_LAIN:'Sudah di SO lain'};
+const nbOut=w=>['TANPA_KATEGORI','KATEGORI','WARNA'].includes(w);
+async function nbOutOpen(id,d){
+ const name=nbSoName(d),teams=d.teams||[],sub=`${escapeHTML(labelStore(d.store_code))} · ${name}`,can=x=>d.open&&(x.why==='COCOK'||nbOut(x.why));
+ if(!d.total){nbModal('nbAdd','Barang baru',sub,'<div class="note info">Semua item inventory toko sudah ada di SO ini. Bila ada barang yang tidak terbaca, periksa dengan Cek barang.</div>',btn('Cek barang','nb-check','outline',{store:d.store_code}));return}
+ const picked=new Map(d.items.filter(x=>d.open&&x.why==='COCOK').map(x=>[x.sku,x]));let list=d.items,found=d.found;
+ const ov=nbModal('nbAdd',`${n(d.total)} item belum masuk SO`,sub,
+  `${d.open?'<p class="small muted">Centang item yang ikut dihitung. Hitungan yang sudah diisi tidak berubah.</p>':'<div class="note warning">SO ini sudah di-Submit, jadi item tidak bisa ditambahkan lagi.</div>'}
+  ${d.total>12?'<form class="toolbar" id="nbFind"><input id="nbFindQ" class="input grow" maxlength="120" placeholder="Cari nama atau kategori" autocomplete="off"/><button class="btn outline">Cari</button></form>':''}
+  ${d.open?'<label class="nb-all"><input type="checkbox" id="nbAll"/> <b>Pilih semua yang tampil</b></label>':''}<div id="nbList"></div>`,
+  d.open?`${teams.length?`<label class="nb-team" hidden>Tim untuk item di luar pembagian <select id="nbTeam" class="input select"><option value="">Pilih tim</option>${teams.map(t=>`<option>${escapeHTML(t)}</option>`).join('')}</select></label>`:''}<button class="btn primary" id="nbSave">Masukkan ke SO</button>`:'');
+ const save=$('#nbSave');
+ const paint=()=>{
+  const ok=list.filter(can),k=ok.filter(x=>picked.has(x.sku)).length,all=$('#nbAll');
+  if(all){all.checked=!!ok.length&&k===ok.length;all.indeterminate=k>0&&k<ok.length;all.disabled=!ok.length}
+  if(save){const t=ov.querySelector('.nb-team');if(t)t.hidden=![...picked.values()].some(x=>nbOut(x.why));save.disabled=!picked.size;save.textContent=`Masukkan ${n(picked.size)} item ke SO`}
+ };
+ const draw=()=>{
+  $('#nbList').innerHTML=`${found>list.length?`<p class="small muted">Tampil ${n(list.length)} dari ${n(found)} item. Cari nama atau kategori untuk mempersempit.</p>`:''}${list.map(x=>`<label class="nb-item"><div>${can(x)?`<input type="checkbox" name="nbSku" value="${escapeHTML(x.sku)}" ${picked.has(x.sku)?'checked':''}/> `:''}<b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')} · stok sistem ${n(x.ending)}</small></div><div class="small">${x.why==='COCOK'?(x.team?'Masuk ke '+escapeHTML(x.team):NB_WHY.COCOK):NB_WHY[x.why]||''}</div></label>`).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>'}`;
+  paint();
+ };
+ draw();
+ ov.querySelector('#nbFind')?.addEventListener('submit',async e=>{e.preventDefault();try{const r=await nb64Rpc('out_items',{p_cycle:id,p_search:$('#nbFindQ').value.trim()});if(r&&ov.isConnected){list=r.items;found=r.found;draw()}}catch(ex){toast(ex.message,true)}});
+ ov.addEventListener('change',e=>{
+  const put=(x,on)=>on?picked.set(x.sku,x):picked.delete(x.sku);
+  if(e.target.id==='nbAll')list.filter(can).forEach(x=>put(x,e.target.checked));
+  else if(e.target.name==='nbSku')put(list.find(x=>x.sku===e.target.value),e.target.checked);
+  else return;
+  ov.querySelectorAll('[name="nbSku"]').forEach(c=>{c.checked=picked.has(c.value)});paint();
+ });
+ save?.addEventListener('click',async()=>{
+  const team=$('#nbTeam')?.value||'';
+  if(teams.length&&!team&&[...picked.values()].some(x=>nbOut(x.why))){toast('Pilih tim untuk item di luar pembagian.',true);$('#nbTeam').focus();return}
+  save.disabled=true;
+  try{const o=await nb64Rpc('put_items',{p_cycle:id,p_skus:[...picked.keys()],p_team:team});
+   ov.remove();toast(`${n(o.added)} item dimasukkan ke ${name}${o.added<picked.size?`. ${n(picked.size-o.added)} lainnya sudah ada atau terkunci`:''}.`);await refreshDashboard();await render();
+  }catch(ex){toast(ex.message,true);paint()}
+ });
+}
+// Form jadwal Grand: sisa item yang belum masuk pilihan / tim mana pun
+async function nbLeft(b,info){
+ if(b.type!=='GRAND'||b.scopeMode==='ALL'||!Number(info.count))return null;
+ const teams=b.scopeMode==='TEAMS';
+ return nb64Rpc('scope_left',{p_store:b.store,p_rule:teams?null:ruleOf(b.scope,b.stats,b),p_teams:teams?teamsPayload(b):null}).catch(()=>null);
+}
+function nbLeftHTML(b){
+ const l=b.left;if(!l?.total)return '';
+ return `<div class="note warning small nb-inv"><span><b>${n(l.total)} item inventory belum masuk ${b.scopeMode==='TEAMS'?'tim mana pun':'pilihan ini'}</b> dan tidak akan ikut di-SO.</span>${btn('Lihat item','nb-left','outline sm')}</div>`;
+}
+ACT['nb-left']=async()=>{
+ const b=state.builder,l=b?.left;if(!l?.total)return;
+ const teams=b.scopeMode==='TEAMS'?b.teams:null,all=l.total<=l.items.length;
+ const ov=nbModal('nbLeft',`${n(l.total)} item belum masuk jadwal`,escapeHTML(labelStore(b.store)),`${all?'':`<p class="small muted">Tampil ${n(l.items.length)} pertama. Centang dulu kategori yang kurang di form.</p>`}${l.items.map(x=>`<div class="nb-item"><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')} · stok sistem ${n(x.ending)}</small></div><div class="small">${NB_WHY[x.why]||''}</div></div>`).join('')}`,
+  all?`${teams?`<select id="nbLeftTeam" class="input select" aria-label="Tim">${teams.map((t,i)=>`<option value="${i}">${escapeHTML(t.name||'Tim '+(i+1))}</option>`).join('')}</select>`:''}<button class="btn primary" id="nbLeftAdd">Masukkan ${n(l.total)} item${teams?' ke tim ini':''}</button>`:'');
+ $('#nbLeftAdd')?.addEventListener('click',async()=>{
+  const scope=teams?b.teams[Number($('#nbLeftTeam').value)]?.scope:b.scope;if(state.builder!==b||!scope)return;
+  l.items.forEach(x=>scope.skus.add(x.sku));ov.remove();skuChanged();
+ });
+};
 ACT['nb-open']=async el=>{
- const id=el.dataset.id,d=await nb63Rpc('new_items',{p_cycle:id});
+ const id=el.dataset.id,out=await nb64Rpc('out_items',{p_cycle:id,p_search:''});
+ if(out)return nbOutOpen(id,out);
+ const d=await nb63Rpc('new_items',{p_cycle:id});
  if(!d)throw Error(NB_SQL);
  const name=nbSoName({so_type:d.so_type,planned_date:[...(state.sch.rows||[]),...(state.count.cycles||[])].find(r=>r.id===id)?.planned_date});
  if(!d.total){nbModal('nbAdd','Barang baru',`${escapeHTML(labelStore(d.store_code))} · ${name}`,`<div class="note info">Tidak ada barang baru untuk SO ini. Bila ada barang yang tidak terbaca, periksa dengan Cek barang.</div>`,btn('Cek barang','nb-check','outline',{store:d.store_code}));return}
