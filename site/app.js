@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261229-v066';
+export const APP_VERSION='20261229-v067';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -381,7 +381,7 @@ async function softRefresh(){
 }
 ACT['refresh']=async()=>{try{await softRefresh();await render();toast('Data diperbarui dari server')}catch(ex){toast(ex.message,true)}};
 ACT['app-reset']=()=>{location.reload()};
-ACT['logout']=async()=>{$('#appSheet')?.remove();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
+ACT['logout']=async()=>{$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
  for(const [id,title,icon,section] of menu()){
   if(section!==last){html+=`<div class="nav-sec">${section}</div>`;last=section}
@@ -3066,7 +3066,7 @@ async function showCoverage(){
 /* ---------- v61: Cakupan Grand SO + progres per tim ---------- */
 const covTabsHTML=()=>`<div class="type-tabs" role="tablist">${[['GRAND','Grand SO','grand'],['PARTIAL','Partial SO','partial'],['ITEM','Putaran Partial','partial']].map(([v,l,k])=>`<button class="type-tab ${state.cov.tab===v?'on':''} ${k}" data-act="cov-tab" data-v="${v}" role="tab" aria-selected="${state.cov.tab===v}">${l}</button>`).join('')}</div>`;
 const gcovReset=o=>Object.assign(state.cov.g,{team:'',filter:'ALL',search:'',offset:0},o||{});
-const GCOV_LABEL={ALL:'Semua item',EMPTY:'Belum diisi',PART:'Sebagian kolom',DONE:'Lengkap',SELISIH:'Selisih',TALLY:'Tally',NEED:'Selisih belum beralasan',AUTO0:'Dihitung 0 saat Submit',LUAR:'Di luar SO ini',...Object.fromEntries(POS.map(([k,l])=>['NO_'+k,`Belum terisi di ${l}`]))};
+const GCOV_LABEL={ALL:'Semua item',EMPTY:'Belum diisi',PART:'Sebagian kolom',DONE:'Lengkap',SELISIH:'Selisih',TALLY:'Tally',TUNGGU:'Menunggu tim lain',NEED:'Selisih belum beralasan',AUTO0:'Dihitung 0 saat Submit',LUAR:'Di luar SO ini',...Object.fromEntries(POS.map(([k,l])=>['NO_'+k,`Belum terisi di ${l}`]))};
 let g62State=null; // false = SQL 062 belum ada
 async function g62Rpc(args){
  try{const d=await rpc('so_coverage',args);g62State=true;return d}
@@ -3083,41 +3083,104 @@ function gcovRowHTML(t,g,run,canMark){
  return `<div class="gcov-row ${t.key?'':'all'} ${on?'on':''}">
   <button class="gcov-main" data-act="gcov-team" data-key="${escapeHTML(t.key)}" aria-pressed="${on}"><span class="gcov-tt"><b>${nm}</b><b class="${p===100?'pt-ok':''}">${run?p+'%':''}</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>
-   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}`:''}</small></button>
+   <small><b>${n(t.total)} SKU</b>${run?` · ${n(done)} diisi · ${n(t.kosong)} belum${t.selisih?` · ${n(t.selisih)} selisih`:''}${t.acc?.dinilai?` · akurasi <b class="${accCls(accOf67(t.acc))}">${accP(t.acc)}</b>`:''}`:''}</small></button>
   ${run?`<div class="gcov-poses">${POS.map(cell).join('')}</div>`:''}${run&&t.key&&(canMark||t.mark)?`<div class="gcov-act"><small class="${t.fin?'pt-ok':'muted'}">${t.fin?`✓ Selesai ${markTime(t.mark)}${t.mark.by?' · '+escapeHTML(t.mark.by):''}${Number(t.mark.kosong)?`. ${n(t.mark.kosong)} kolom kosong dihitung 0 saat Submit`:''}`:t.mark?'Ada item baru atau kolom dipindah sesudah ditandai. Periksa, lalu tandai lagi.':'Sudah selesai menghitung? Kolom tanpa barang boleh tetap kosong.'}</small>${canMark?teamDoneBtn(g.cycle,t.key,t.mark,t.pos.reduce((a,k)=>a+t.total-(Number(t.isi[k])||0),0)):''}</div>`:''}</div>`;
 }
-async function showGrandCov(){
+/* ---------- v67: akurasi live Grand SO ----------
+   Setiap 5 detik hanya sidik ringan yang dibaca. Angka dan status dimuat ulang hanya bila hitungan toko berubah,
+   dan hanya saat halaman ini terbuka. */
+let g67State=null; // false = SQL 067 belum dijalankan
+async function g67Rpc(name,args){
+ if(g67State===false)return null;
+ try{const d=await rpc(name,args);g67State=true;return d}
+ catch(ex){if(!rpcMissing(ex,name))throw ex;g67State=false;state.online=true;return null}
+}
+const ACC_FILTERS=new Set(['SELISIH','TALLY','TUNGGU']);
+const accCls=p=>p==null?'':p>=.95?'pt-ok':p>=.85?'acc-mid':'acc-low'; // batas warna sama dengan Dashboard
+const accOf67=x=>x?.dinilai?x.tally/x.dinilai:null;
+// 100% hanya bila benar-benar tanpa selisih
+const accP=x=>{const p=accOf67(x);return p==null?'—':P(p<1?Math.min(p,.999):1)};
+function accHTML(a,d){
+ if(!a)return g67State===false&&canManage()?'<div class="note warning small">Akurasi live belum aktif. Jalankan SQL <b>202612290067_akurasi_live.sql</b> di Supabase, lalu Refresh.</div>':'';
+ const x=a.semua,p=accOf67(x),live=['COUNTING','RECOUNT'].includes(d.status),name=k=>k.slice(2);
+ const wait=Object.entries(a.menunggu||{}).sort((m,q)=>q[1]-m[1]).map(([k,v])=>`${escapeHTML(name(k))} ${n(v)}`).join(', ');
+ const cell=(l,v,sub='',f='')=>f?`<button type="button" class="acc-cell" data-act="gcov-filter" data-v="${f}"><small>${l}</small><b>${v}</b><span>${sub}</span></button>`:`<div class="acc-cell"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
+ return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><small>Akurasi item ${live?'<span class="acc-live"><i></i>Live</span>':''}</small><b class="${accCls(p)}">${accP(x)}</b>
+   <span>${x.dinilai?`${n(x.tally)} cocok dari ${n(x.dinilai)} item yang sudah selesai dihitung`:'Muncul setelah ada item yang selesai dihitung semua timnya'}</span><span class="muted">${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span></div>
+  <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.kurang==null?'':cell('Akurasi qty',P(x.qty),'fisik dibanding stok sistem')+(x.nilai==null?'':cell('Akurasi nilai',P(x.nilai),'berdasarkan HPP'))}</div></section>`;
+}
+let covLive=null; // {cid,timer,sig}
+function covLiveStop(){if(covLive){clearInterval(covLive.timer);covLive=null}}
+function covLiveStart(cid,sig){
+ if(covLive?.cid===cid){if(sig)covLive.sig=sig;return}
+ covLiveStop();
+ const me=covLive={cid,sig,busy:false,timer:setInterval(async()=>{
+  if(!state.me||state.page!=='coverage'||state.cov.tab!=='GRAND'||state.cov.g.cycle!==cid||state.cov.skipMode)return covLiveStop();
+  if(me.busy||document.visibilityState==='hidden'||isTypingAny()||modalOpen()||$('#appSheet'))return;
+  me.busy=true;
+  try{
+   const r=await sb.rpc('tsi_so_grand_pulse',{p_cycle:cid});
+   if(r.error||covLive!==me||isTypingAny())return;
+   if(r.data!==me.sig)await showGrandCov({live:true});
+  }catch(e){}finally{me.busy=false}
+ },5000)};
+}
+let gcovSeq=0;
+async function showGrandCov({live=false}={}){
+ const seq=++gcovSeq,stale=()=>seq!==gcovSeq||state.page!=='coverage'||state.cov.tab==='ITEM'||state.cov.skipMode;
  const c=state.cov,g=c.g,store=state.me.role==='store';
- const open=assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store&&OPEN_ST.includes(r.status));
+ const open=live&&g.open?g.open:assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store&&OPEN_ST.includes(r.status));
+ if(stale())return;g.open=open;
  // Pertama dibuka: tab yang punya SO berjalan, Grand didahulukan.
  if(!c.tab){const has=(t,f)=>open.some(r=>soTypeOf(r)===t&&f(r)),run=r=>r.status!=='SCHEDULED';c.tab=has('GRAND',run)?'GRAND':has('PARTIAL',run)?'PARTIAL':'GRAND'}
  const tl=c.tab==='GRAND'?'Grand SO':'Partial SO',list=open.filter(r=>soTypeOf(r)===c.tab);
  if(!list.some(r=>r.id===g.cycle))gcovReset({cycle:(list.find(r=>r.status!=='SCHEDULED')||list[0])?.id||''});
  const head=body=>`${covTabsHTML()}<div class="card filter-card"><div class="filters">
    ${store?`<span class="chip blue">${escapeHTML(labelStore(c.store))}</span>`:`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`}${body}</div></div>`;
- if(!g.cycle){$('#content').innerHTML=head('')+`<div class="card empty">Belum ada ${tl} yang terjadwal atau berjalan di ${escapeHTML(labelStore(c.store)||c.store)}.</div>`;return}
+ if(!g.cycle){covLiveStop();$('#content').innerHTML=head('')+`<div class="card empty">Belum ada ${tl} yang terjadwal atau berjalan di ${escapeHTML(labelStore(c.store)||c.store)}.</div>`;return}
  const marksReq=c.tab==='GRAND'?g65Marks(g.cycle):Promise.resolve({});
- const d=await g62Rpc({p_cycle:g.cycle,p_team:g.team,p_filter:g.filter,p_search:g.search,p_offset:g.offset,p_limit:50});
+ const grand=c.tab==='GRAND';
+ // Sidik diambil SEBELUM datanya, supaya hitungan yang masuk di tengah tidak terlewat.
+ const sig=grand&&g67State!==false?await g67Rpc('grand_pulse',{p_cycle:g.cycle}).catch(()=>null):null;
+ if(g.filter==='TUNGGU'&&(!grand||g67State===false))g.filter='ALL';
+ const own=grand&&g67State&&ACC_FILTERS.has(g.filter); // daftar selisih/tally/menunggu memakai penilaian live
+ const accReq=own?g67Rpc('grand_accuracy',{p_cycle:g.cycle,p_team:g.team,p_filter:g.filter,p_search:g.search,p_offset:g.offset,p_limit:50}).then(v=>({v}),ex=>({ex})):null;
+ const d=await g62Rpc({p_cycle:g.cycle,p_team:g.team,p_filter:own?'ALL':g.filter,p_search:own?'':g.search,p_offset:own?0:g.offset,p_limit:own?1:50});
+ if(stale())return;
+ let acc=null;
+ if(accReq){const z=await accReq;if(z.ex)throw z.ex;acc=z.v}
+ else if(d&&grand&&g67State&&d.status!=='SCHEDULED')acc=await g67Rpc('grand_accuracy',{p_cycle:g.cycle,p_team:g.team,p_skus:d.items.map(x=>x.sku)}).catch(()=>null);
+ if(stale())return;
+ if(live&&d&&d.status!==open.find(r=>r.id===g.cycle)?.status)return showGrandCov(); // sudah Submit / Recount: muat ulang daftar SO
+ if(d&&acc){
+  if(own){d.items=acc.items;d.total_filtered=acc.total_filtered}
+  else d.items.forEach(x=>{const t=acc.status_item[x.sku];if(t){x.st=t.st;x.total=t.total}});
+  Object.assign(d.summary,acc.ringkas);d.selisih=acc.semua.selisih;d.teams.forEach(t=>{const v=acc.tim[t.key];if(v){t.acc=v;t.selisih=v.selisih}});
+ }
+ if(grand&&d&&g67State&&['COUNTING','RECOUNT'].includes(d.status))covLiveStart(g.cycle,sig);else covLiveStop();
  if(!d){$('#content').innerHTML=head('')+'<div class="card"><div class="note warning">Cakupan per tim belum aktif. Admin perlu menjalankan SQL <b>202612280061_grand_isi_ringan.sql</b> lalu <b>202612280062_cakupan_per_pos.sql</b> di Supabase, lalu Refresh.</div></div>';return}
  if(g.team&&!d.teams.some(t=>t.key===g.team)){gcovReset();return showGrandCov()} // tim diganti / dipindah
- g.data=d;const marks=await marksReq;
+ g.data=d;const marks=await marksReq;if(stale())return;
  d.teams.forEach(t=>{t.mark=marks[t.key];t.fin=!!t.mark?.valid});
  const allFin=d.teams.length>0&&d.teams.every(t=>t.fin),posFin=Object.fromEntries(POS.map(([k])=>{const o=d.teams.filter(t=>t.pos.includes(k));return [k,o.length>0&&o.every(t=>t.fin)]}));
  const canMark=c.tab==='GRAND'&&g65State!==false&&['COUNTING','RECOUNT'].includes(d.status);
  const s=d.summary,team=d.teams.find(t=>t.key===g.team),run=d.status!=='SCHEDULED',done=d.total-d.kosong,p=allFin?100:gcovPct(done,d.total);
  const cnt={...s,LUAR:d.luar},s0={PART:d.total-d.kosong-d.lengkap};
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
- const more=['TALLY','NEED',...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
+ const more=['TALLY',...(acc?['TUNGGU']:[]),'NEED',...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
  const num=(l,v,sub,cls='')=>`<div class="gcov-num ${cls}"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
  const luarBtn=Number(d.luar)>0&&nb64State!==false?`<button class="link-btn" data-act="nb-open" data-id="${escapeHTML(g.cycle)}">Lihat${['SCHEDULED','COUNTING'].includes(d.status)?' &amp; tambahkan':''}</button>`:'';
  const qty=x=>{const f=POS.filter(([k])=>x[k]!=null&&Number(x[k])!==0).map(([k,l])=>`${l} <b>${n(x[k])}</b>`);return f.join(' · ')||(POS.some(([k])=>x[k]!=null)?'0':'—')};
- const st=x=>x.isi==='LUAR'?'<span class="chip gray">Di luar SO ini</span>':x.reason&&x.reason===G61_NOTE?chip('RECOUNT','Dihitung 0 saat Submit'):x.isi==='EMPTY'?chip('BELUM','Belum diisi'):x.total==null?chip('COUNTING','Sebagian kolom'):chip(x.status);
+ const st=x=>x.isi==='LUAR'?'<span class="chip gray">Di luar SO ini</span>':x.reason&&x.reason===G61_NOTE?chip('RECOUNT','Dihitung 0 saat Submit'):x.st==='TUNGGU'?chip('COUNTING','Menunggu tim lain'):x.st==='TALLY'||x.st==='SELISIH'?chip(x.st):x.isi==='EMPTY'?chip('BELUM','Belum diisi'):x.total==null?chip('COUNTING','Sebagian kolom'):chip(x.status);
+ if(live&&(isTypingAny()||modalOpen()||$('#appSheet'))){if(covLive)covLive.sig='';return} // sedang dipakai: coba lagi 5 detik berikutnya
+ const keepX=live?$('.gcov-table')?.closest('.tablewrap')?.scrollLeft||0:0,keepY=scrollY;
  $('#content').innerHTML=head(`<select class="input select gcov-cycle" data-change="gcov-cycle" aria-label="${tl}">${list.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===g.cycle?'selected':''}>${escapeHTML(r.no||'SO')} · ${CYC_LAB[r.status]}</option>`).join('')}</select>
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?'dari SKU yang lengkap':'','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
+  ${run&&grand?accHTML(acc,d):''}
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
-  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,fin:allFin,posFin},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
+  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,fin:allFin,posFin,acc:acc?.semua},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
   ${d.teams.length?'':'<p class="small muted">SO ini tidak dibagi per tim. Pembagian diatur di Create Schedule (Bagi per Tim / POS) atau lewat Bagi kolom per tim di Counting.</p>'}
   <h4 class="gcov-h">Daftar SKU${team?` · ${escapeHTML(team.name||'Tanpa tim')}`:''}${g.filter.startsWith('NO_')?` · ${GCOV_LABEL[g.filter]}`:''}</h4>
   <div class="cov-tiles">${tile('ALL','')}${tile('EMPTY','a')}${tile('PART','b')}${tile('DONE','g')}${tile('SELISIH','o')}</div>
@@ -3128,6 +3191,7 @@ async function showGrandCov(){
   </tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?g.offset+1:0)}–${n(Math.min(g.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','gcov-prev','outline')}${btn('Berikutnya →','gcov-next','outline')}</div></div>
  </div>`;
+ if(live){const w=$('.gcov-table')?.closest('.tablewrap');if(w)w.scrollLeft=keepX;scrollTo(0,keepY);markFresh()}
 }
 const G61_NOTE='Kosong saat Submit, dihitung 0'; // sama dengan tsi_so_g61_note() di SQL 061
 /* ---------- v63: barang baru — cek kenapa tidak terbaca, dan masukkan ke SO yang sudah dibuat ---------- */

@@ -1779,3 +1779,20 @@ tr.g51-auto>td:first-child{box-shadow:inset 4px 0 0 #16a34a}
  #countTable .noteval{height:42px;font-size:16px}
  #countTable td.nm .nbadge-c{font-size:13px}
 }
+
+/* v67: akurasi live */
+.acc{display:grid;grid-template-columns:minmax(250px,1fr) minmax(0,2fr);gap:10px;margin-top:10px;padding:12px;border:1.5px solid #ddd6fe;border-radius:12px;background:#f5f3ff}
+.acc small,.acc span{font-size:12px;color:#475569}
+.acc-main{display:grid;align-content:start;gap:2px}
+.acc-main>b{font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}
+.acc-live{display:inline-flex;align-items:center;gap:5px;margin-left:6px;color:#047857!important;font-weight:700}
+.acc-live i{width:8px;height:8px;border-radius:50%;background:#10b981}
+.acc-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.acc-cell{display:block;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit;color:var(--ink);text-align:left;min-width:0}
+button.acc-cell{cursor:pointer}
+button.acc-cell:hover{border-color:#fdba74}
+.acc-cell small,.acc-cell span{display:block;overflow-wrap:anywhere}
+.acc-cell b{font-size:20px;font-variant-numeric:tabular-nums}
+.acc-mid{color:#b45309}.acc-low{color:#c2410c}
+@media(max-width:900px){.acc{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.acc-cells{grid-template-columns:repeat(2,minmax(0,1fr))}}
