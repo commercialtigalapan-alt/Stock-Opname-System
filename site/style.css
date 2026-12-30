@@ -1896,3 +1896,6 @@ div.gcov-main:hover{border-color:transparent}
 .hpp-tag{display:block;font-size:11.5px;font-weight:600;color:#5b21b6;font-variant-numeric:tabular-nums}
 .hpp-tag:empty{display:none}
 .hpp-ket{margin:4px 0 12px}
+/* v86: di BA, nilai HPP menggantikan nilai lama di layar saja */
+.ba-sum .hpp-tag{font:inherit;color:inherit}
+@media screen{.ba-rp.hpp-ada{display:none}}

@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v085';
+export const APP_VERSION='20261230-v086';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -2970,7 +2970,7 @@ state.hpp=null;
 let hppMap=new Map(),hppFile=null;
 const hppView={store:'',search:'',filter:'ALL',offset:0,total:0};
 function hppHapus(){state.hpp=null;hppMap=new Map();hppFile=null;Object.assign(hppView,{store:'',search:'',filter:'ALL',offset:0,total:0})}
-const hppTutup=ex=>{if(ex?.code!=='42501')return false;hppHapus();$$('.hpp-tag').forEach(e=>e.remove());const b=$('#hppBox');if(b)b.innerHTML='';updateNav();return true};
+const hppTutup=ex=>{if(ex?.code!=='42501')return false;hppHapus();$$('.hpp-tag').forEach(e=>e.remove());$$('.hpp-ada').forEach(e=>e.classList.remove('hpp-ada'));const b=$('#hppBox');if(b)b.innerHTML='';updateNav();return true};
 async function hppInit(){
  const me=state.me;if(!me||me.role==='store')return;
  try{const d=await silently(()=>rpc('hpp_status'));if(state.me!==me)return;state.hpp=d?.akses?d:null;if(state.hpp)updateNav()}
@@ -3018,15 +3018,15 @@ async function hppBA(h,lines,grand,total){
  try{if(lines.length<total)lines=(await silently(()=>baIsi([h.id]))).docs[0]?.semua||lines;await hppAmbil(lines.map(l=>l.item_name))}catch(ex){if(!hppTutup(ex))$$('.hpp-tag').forEach(e=>e.remove());return}
  const box=$('#hppBox');if(seq!==hppSeq||!box||!state.hpp)return;
  hppIsi();
- let kurang=0,lebih=0,sistem=0,tanpa=0;
- for(const l of lines){const c=hppMap.get(l.item_name),d=Number(l.diff_qty)||0;if(c==null){if(d)tanpa++;continue}sistem+=l.system_qty*c;if(d<0)kurang-=d*c;else lebih+=d*c}
+ let kurang=0,lebih=0,sistem=0,tanpa=0,ada=0;
+ for(const l of lines){const c=hppMap.get(l.item_name),d=Number(l.diff_qty)||0;if(c==null){if(d)tanpa++;continue}sistem+=l.system_qty*c;if(d)ada++;if(d<0)kurang-=d*c;else lebih+=d*c}
  const semua=lines.length>=total;
  box.innerHTML=`<div class="card hpp-card"><div class="card-head"><h3>Nilai selisih menurut HPP</h3>${semua?btn('Unduh CSV nilai HPP','hpp-ba-csv','outline'):''}</div>
   <div class="mini-row">${grand?hppMini('','Nilai sistem',rp(sistem)):''}${hppMini('r','Kurang',rp(-kurang))}${hppMini('g','Lebih',rp(lebih,true))}${hppMini('o','Net selisih',rp(lebih-kurang,true))}</div>
   ${semua?'':`<p class="small muted">Dihitung dari ${n(lines.length)} item yang tampil, dari ${n(total)} item selisih.</p>`}${hppKet(tanpa)}
   <p class="small muted">Nilai ini tidak ikut tercetak dan tidak ada di CSV atau HTML BA.</p></div>`;
  state.hppBA={h,lines};
- const isi=(id,v)=>{const e=$('#baPrint '+id);if(e)e.textContent='Menurut HPP: '+rp(v)};isi('.hpp-kurang',kurang);isi('.hpp-lebih',lebih);
+ if(ada||!tanpa)$$('#baPrint .ba-rp').forEach(e=>{const t=document.createElement('span');t.className='hpp-tag on no-print';t.textContent=rp(e.dataset.k==='missing_value'?kurang:lebih);e.classList.add('hpp-ada');e.after(t)});
 }
 ACT['hpp-ba-csv']=()=>{
  const {h,lines}=state.hppBA||{};if(!lines||!state.hpp)return;
@@ -4481,6 +4481,9 @@ function baAcc(s){
 }
 // Jenis SO untuk judul BA: dari daftar BA, atau dari isinya bila daftarnya belum memuat jenis.
 const baJenis=(h,grand)=>((baState().all||[]).find(x=>x.id===h.id)?.so_type||(grand?'GRAND':'PARTIAL'))==='GRAND'?'GRAND':'PARTIAL';
+// v86: satu angka saja. Bila Cost inventory kosong padahal ada selisih, nilainya memang tidak diketahui, jadi ditulis "—", bukan Rp 0.
+// Akun berizin HPP melihat nilai HPP sebagai gantinya di layar; cetakan dan file tetap tanpa HPP.
+const baRp=(s,k,full)=>{const v=!Number(s.missing_value)&&!Number(s.surplus_value)&&Number(s.variance_count)?'—':rp(s[k]);return full?v:`<span class="ba-rp" data-k="${k}">${v}</span>`};
 function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo.png'){
  const ac=baAcc(s);
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
@@ -4494,11 +4497,11 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo
    <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
    <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
-   <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}${full||!state.hpp?'':'<small class="hpp-tag on no-print hpp-kurang"></small>'}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}${full||!state.hpp?'':'<small class="hpp-tag on no-print hpp-lebih"></small>'}</td></tr>
+   <tr><td>Nilai kekurangan</td><td class="num">${baRp(s,'missing_value',full)}</td><td>Nilai kelebihan</td><td class="num">${baRp(s,'surplus_value',full)}</td></tr>
   </tbody></table>
   ${total?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung pada Grand SO (${n(lines.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan`:'Daftar item selisih'}${!full&&lines.length<total?` (menampilkan ${n(lines.length)} dari ${n(total)} item, urut selisih terbesar; unduh untuk daftar lengkap)`:''}:</p>
   <div class="tablewrap ba-lines"><table><colgroup><col style="width:34%"/><col style="width:9%"/><col style="width:9%"/><col style="width:7%"/><col style="width:41%"/></colgroup><thead><tr><th>Nama item</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
-  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"${full&&l.pic?` data-p="${escapeHTML(l.pic)}"`:''}><td class="ba-item-name">${escapeHTML(l.item_name)}${full?'':hppTag(l.item_name,null,l.diff_qty)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
+  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"${full&&l.pic?` data-p="${escapeHTML(l.pic)}"`:''}><td class="ba-item-name">${escapeHTML(l.item_name)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
   </tbody></table></div>`:'<p class="ba-text">Tidak ada selisih. Seluruh item sesuai dengan sistem.</p>'}
   <div class="ba-sign">
    <div><span>SPV Toko</span><div class="ba-stamp">${stamp(h.spv_at,h.spv_name,'Belum ditandatangani')}</div></div>
@@ -4637,7 +4640,7 @@ function baGabungHTML(docs,rinci,logo){
    <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
    <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
-   <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}</td></tr></tbody></table>
+   <tr><td>Nilai kekurangan</td><td class="num">${baRp(s,'missing_value',true)}</td><td>Nilai kelebihan</td><td class="num">${baRp(s,'surplus_value',true)}</td></tr></tbody></table>
   <p class="ba-text"><b>Hasil per PIC</b></p>
   <div class="tablewrap ba-pic"><table><thead><tr><th>PIC</th><th>SO</th><th class="num">Item</th><th class="num">Sesuai</th><th class="num">Selisih</th><th class="num">Akurasi SKU</th><th class="num">Stok sistem</th><th class="num">Selisih qty</th><th class="num">Net</th><th class="num">Akurasi QTY</th></tr></thead><tbody>
   ${pics.map(x=>{const c=baAcc(x.s);return `<tr><td><b>${escapeHTML(x.pic)}</b></td><td class="mono">${escapeHTML(x.no)}</td><td class="num">${n(x.s.total_skus)}</td><td class="num">${n(x.s.tally_count)}</td><td class="num">${n(x.s.variance_count)}</td><td class="num"><b>${c.sku}</b></td><td class="num">${n(x.s.sys_qty)}</td><td class="num">${n(x.s.abs_qty)}</td><td class="num">${signed(x.s.net_qty)}</td><td class="num"><b>${c.qty}</b></td></tr>`}).join('')}
