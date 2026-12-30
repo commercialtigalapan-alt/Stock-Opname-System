@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261231-v092';
+export const APP_VERSION='20261231-v093';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -3891,9 +3891,9 @@ async function cakupanGabungan({live,stale,list,awal}){
  g.cycle='ALL';d.semua={total:Number(d.sku||0)+Number(d.lama||0)};g.data=d;
  const jalan=so.some(x=>['COUNTING','RECOUNT'].includes(x.status));
  if(s78State!==false&&jalan)covLiveStart('ALL');else covLiveStop();
- const inv=Number(d.inventory),kepala=`${covTabsHTML()}<div class="cak-pilih">${store?`<h2>${escapeHTML(labelStore(c.store))}</h2>`:`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`}
+ const inv=Number(d.inventory),kepala=`<div class="cak-kepala">${covTabsHTML()}<div class="cak-pilih">${store?`<h2>${escapeHTML(labelStore(c.store))}</h2>`:`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`}
   ${d.daftar?.length>1?`<select class="input select" data-change="cak-putaran" aria-label="Putaran Grand SO">${d.daftar.map(x=>`<option value="${x.no}" ${x.no===d.putaran?'selected':''}>Grand SO ${fmtDate(x.dari)}${x.sampai!==x.dari?' – '+fmtDate(x.sampai):''} · ${n(x.so)} jadwal${x.buka?'':' · selesai'}</option>`).join('')}</select>`:''}
-  ${jalan?`<span class="acc-live"><i></i>Live</span>`:''}</div>`;
+  ${jalan?`<span class="acc-live"><i></i>Live</span>`:''}</div></div>`;
  if(!so.length){$('#content').innerHTML=kepala+`<div class="card empty"><b>Belum ada Grand SO di ${escapeHTML(labelStore(c.store)||c.store)}.</b><br>Inventory toko berisi ${n(inv)} SKU. Buat jadwalnya di menu SO Schedule.</div>`;return true}
  const p=gcovPct(d.sudah,inv),dinilai=Number(d.tally)+Number(d.selisih),pick=so.find(x=>x.id===g.team),by=new Map(so.map(x=>[x.id,x]));
  const bisaIsi=nb64State!==false&&list.some(r=>r.status==='COUNTING');
@@ -3915,7 +3915,7 @@ async function cakupanGabungan({live,stale,list,awal}){
  const rinci=d.sku_kurang!=null,abs=Number(d.pcs_kurang)+Number(d.pcs_lebih),net=Number(d.pcs_lebih)-Number(d.pcs_kurang);
  const nilai=(cls,jdl,v,teks,besar,ket,k,l,sat)=>`<article class="nilai ${cls}">${ring(100*v,teks,ringCls(v))}<div class="nilai-isi"><h4>${jdl}</h4><p><b>${besar}</b> ${ket}</p>${k==null?'':`<div class="nilai-arah"><button data-act="gcov-filter" data-v="KURANG" class="kurang ${g.filter==='KURANG'?'on':''}"><span>Kurang</span><b>${n(k)}</b> ${sat}</button><button data-act="gcov-filter" data-v="LEBIH" class="lebih ${g.filter==='LEBIH'?'on':''}"><span>Lebih</span><b>${n(l)}</b> ${sat}</button></div>`}</div></article>`;
  const akurasi=dinilai?`<section class="nilai-dua">${nilai('n-sku','Akurasi SKU',d.tally/dinilai,accP({tally:Number(d.tally),dinilai}),`<button class="link-btn" data-act="gcov-filter" data-v="SELISIH">${n(d.selisih)} SKU selisih</button>`,`dari ${n(dinilai)} SKU yang dinilai`,rinci?d.sku_kurang:null,d.sku_lebih,'SKU')}
-  ${d.qty==null?'':nilai('n-qty','Akurasi QTY',Number(d.qty),PA(d.qty),rinci?`${n(abs)} pcs selisih`:'',rinci?`dari ${n(d.dinilai_pcs)} pcs di sistem, bersih ${signed(net)} pcs`:'dari stok sistem',rinci?d.pcs_kurang:null,d.pcs_lebih,'pcs')}
+  ${d.qty==null?'':nilai('n-qty','Akurasi QTY',Number(d.qty),PA(d.qty),rinci?`${n(abs)} pcs selisih`:'',rinci?`dari ${n(d.dinilai_pcs)} pcs, bersih\u00a0${signed(net)}`:'dari stok sistem',rinci?d.pcs_kurang:null,d.pcs_lebih,'pcs')}
   ${Number(d.tunggu)||Number(d.sementara)?`<p class="nilai-ket">${Number(d.tunggu)?`<button class="link-btn" data-act="gcov-filter" data-v="TUNGGU">${n(d.tunggu)} SKU</button> belum dinilai karena masih menunggu pos lain. `:''}${Number(d.sementara)?'Angka ini masih bisa berubah sampai semua pos Submit.':''}</p>`:''}</section>`
   :Number(d.tunggu)?`<section class="nilai-dua"><p class="nilai-ket">Akurasi muncul setelah SKU selesai dihitung di semua pos yang memuatnya. Saat ini <button class="link-btn" data-act="gcov-filter" data-v="TUNGGU">${n(d.tunggu)} SKU</button> masih menunggu pos lain.</p></section>`:'';
  const keepX=live?$('.cak-tabel')?.closest('.tablewrap')?.scrollLeft||0:0,keepY=scrollY,fil=Object.keys(CAK_F).filter(k=>g.filter===k||!k.startsWith('NO_')&&!(['SISA','LAMA','DOBEL','CURIGA','STOKBEDA'].includes(k)&&!Number(d[k.toLowerCase()]))&&!(['KURANG','LEBIH'].includes(k)&&d.sku_kurang==null));
