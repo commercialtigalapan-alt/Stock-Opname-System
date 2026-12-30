@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v084';
+export const APP_VERSION='20261230-v085';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -373,7 +373,7 @@ ACT['tab-more']=async()=>{
 
 /* ---------- auth & shell ---------- */
 function loginView(message=''){
- state.me=null;
+ state.me=null;hppHapus();
  const eye='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
  const mail='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>';
  const lock='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
@@ -403,7 +403,7 @@ async function start(){
  const {data:{session},error}=await sb.auth.getSession();
  if(!session){if(netDown(error))return offlineView();loginView();return}
  try{const meReq=rpc('me');state.page='dashboard';dashReqs().forEach(p=>p.catch(()=>{}));badgeCounts('').catch(()=>{});
-  state.me=await meReq;state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';shell();await render();startPresence();startSync();startV50()}
+  state.me=await meReq;state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';shell();hppInit();await render();startPresence();startSync();startV50()}
  catch(ex){if(netDown(ex))return offlineView();if(/^PGRST30/.test(ex.code||''))return loginView('Sesi berakhir. Silakan masuk lagi.');loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
 }
 const PAGE={
@@ -415,6 +415,7 @@ const PAGE={
  repeat:['Selisih Berulang','Item yang selisih lagi setelah pernah di-SO: tanggal SO, PIC, alasan, dan catatan berulang'],
  validation:['Validasi SPV','Review hasil counting toko, validasi selisih, lalu approve SO'],
  export:['Export & Pembersihan','Export hasil SO APPROVED ke CSV, lalu bersihkan detail dari database'],
+ hpp:['Nilai HPP','HPP per item dan nilai persediaan. Hanya terlihat oleh akun yang diberi izin HPP'],
  upload:['Upload Inventory','Ganti inventory aktif toko. System qty SO yang berjalan ikut diperbarui sampai SUBMITTED'],
  ba:['Berita Acara','Approval berjenjang SPV lalu Manager, dan checklist adjustment per BA'],
  admin:['Manajemen Akses','Aktivasi user, SPV Mapping per toko, dan audit aktivitas'],
@@ -432,6 +433,7 @@ function menu(){const p=state.me.role;return [
  ...(p!=='store'?[['validation','Validasi SPV','✓','STOCK OPNAME']]:[]),
  ...(p!=='store'?[['ba','Berita Acara','§','STOCK OPNAME']]:[]),
  ['upload','Upload Inventory','⇧','INVENTORY & PLANNING'],
+ ...(state.hpp?[['hpp','Nilai HPP','Rp','INVENTORY & PLANNING']]:[]),
  ...(p!=='store'?[['export','Export & Pembersihan','⤓','REPORT & SETTINGS']]:[]),
  ...(p!=='store'?[['drive','Arsip Google Drive','☁','REPORT & SETTINGS']]:[]),
  ...(p!=='store'?[['versions','Versi Aplikasi','⟳','REPORT & SETTINGS']]:[]),
@@ -465,7 +467,7 @@ async function softRefresh(){
 }
 ACT['refresh']=async()=>{try{await softRefresh();if(await render()!==false)toast('Data diperbarui dari server')}catch(ex){showErr(ex)}};
 ACT['app-reset']=()=>{location.reload()};
-ACT['logout']=async()=>{sessLeaving=true;$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
+ACT['logout']=async()=>{sessLeaving=true;$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();hppHapus();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
  for(const [id,title,icon,section] of menu()){
   if(section!==last){html+=`<div class="nav-sec">${section}</div>`;last=section}
@@ -498,6 +500,7 @@ async function render(){
   if(state.page==='ba')await showBA();
   if(state.page==='export')await showExport();
   if(state.page==='upload')await showUpload();
+  if(state.page==='hpp')await showHpp();
   if(state.page==='admin')await showAdmin();
   if(state.page==='summary')await showSummary();
   if(state.page==='versions')await showVersions();
@@ -2551,10 +2554,10 @@ async function loadValidation(){
      ?`<td class="num"><input class="input count-num" data-change="val-field" data-f="${k}" type="number" min="0" step="1" inputmode="numeric" value="${x[k]??''}"/></td>`
      :`<td class="num">${x[k]==null?'—':n(x[k])}</td>`).join('')}
    <td class="num"><b>${x.total==null?'—':n(x.total)}</b></td>
-   <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
+   <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}${hppTag(x.name,null,x.delta)}</td>
    <td><textarea class="input reason-in" rows="${Math.min(3,Math.ceil(reason.length/28)||1)}" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" title="${escapeHTML(reason)}" ${editable?'':'disabled'}>${escapeHTML(reason)}</textarea></td></tr>`};
  const html=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
- <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(tally,complete)}</span>`)}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),accSHTML(v.cycle,v.accQ?.[v.cycle]))}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
+ <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(tally,complete)}</span>`)}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),accSHTML(v.cycle,v.accQ?.[v.cycle]))}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div><div id="hppBox"></div>
  <div id="valTop">${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
  ${editable&&variance>0?reasonAllHTML(sum,v):''}
  </div>${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
@@ -2574,6 +2577,7 @@ async function loadValidation(){
  </div>`;
  if(v.viewKey===before&&was===st&&valTyping())valPatch(html);
  else{$('#content').innerHTML=html;keep()}
+ hppSO(v.cycle);
 renderPresence();
 decorateValRepeat(data);
 if(!v.accQ||!(v.cycle in v.accQ))accFill([v.cycle],v.accQ={});
@@ -2959,12 +2963,149 @@ async function loadUploadHistory(){
  box.innerHTML=`<h3 class="heading">${title}</h3>${rows.length?`<div class="tablewrap"><table><thead><tr><th>Waktu</th>${all?'<th>Toko</th><th>Area</th>':''}<th class="num">Item</th><th>Diupload oleh</th></tr></thead><tbody>${rows.map(line).join('')}</tbody></table></div>`:'<div class="empty">Belum ada riwayat upload.</div>'}`;
 }
 
+/* ---------- v85: Nilai HPP (hanya akun berizin HPP) ----------
+   HPP disimpan di tabel server tersendiri dan hanya dikirim ke akun berizin. Di aplikasi hanya ada di memori tab:
+   tidak ke localStorage, tidak ke cache, dan tidak ikut ke CSV/HTML/PDF Berita Acara maupun Export SO. */
+state.hpp=null;
+let hppMap=new Map(),hppFile=null;
+const hppView={store:'',search:'',filter:'ALL',offset:0,total:0};
+function hppHapus(){state.hpp=null;hppMap=new Map();hppFile=null;Object.assign(hppView,{store:'',search:'',filter:'ALL',offset:0,total:0})}
+const hppTutup=ex=>{if(ex?.code!=='42501')return false;hppHapus();$$('.hpp-tag').forEach(e=>e.remove());const b=$('#hppBox');if(b)b.innerHTML='';updateNav();return true};
+async function hppInit(){
+ const me=state.me;if(!me||me.role==='store')return;
+ try{const d=await silently(()=>rpc('hpp_status'));if(state.me!==me)return;state.hpp=d?.akses?d:null;if(state.hpp)updateNav()}
+ catch(ex){if(!state.online&&ex.code)state.online=true}
+}
+CHG['hpp-izin']=async el=>{
+ const on=el.checked;
+ try{await rpc('hpp_akses_set',{p_user:el.dataset.id,p_on:on})}catch(ex){el.checked=!on;throw ex}
+ toast(on?'Akun ini sekarang bisa melihat dan mengunggah HPP.':'Izin HPP akun ini dicabut.');
+ if(el.dataset.id===state.me.id){hppHapus();await hppInit();updateNav()}
+};
+// Tempat HPP di baris item. Isinya menyusul lewat hppIsi, jadi tabel tetap langsung tampil.
+const hppTag=(name,qty,diff)=>state.hpp?`<small class="hpp-tag no-print" data-hn="${escapeHTML(name)}"${qty==null?'':` data-hq="${Number(qty)}"`}${diff==null?'':` data-hd="${Number(diff)}"`}></small>`:'';
+async function hppAmbil(names){
+ const kurang=[...new Set(names)].filter(x=>!hppMap.has(x)),map=hppMap;
+ for(let i=0;i<kurang.length;i+=10000){const part=kurang.slice(i,i+10000),d=await silently(()=>rpc('hpp_get',{p_names:part}));part.forEach(x=>map.set(x,d[x]??null))}
+}
+async function hppIsi(){
+ if(!state.hpp)return;
+ const els=$$('.hpp-tag:not(.on)');if(!els.length)return;
+ try{await hppAmbil(els.map(e=>e.dataset.hn))}catch(ex){if(!hppTutup(ex))els.forEach(e=>e.remove());return}
+ if(!state.hpp)return;
+ for(const e of els){
+  const h=hppMap.get(e.dataset.hn),d=Number(e.dataset.hd)||0;e.classList.add('on');
+  e.textContent=h==null?'HPP belum ada':`HPP ${rp(h)}${d?` · selisih ${rp(d*h,true)}`:''}${e.dataset.hq!==undefined?` · total ${rp(e.dataset.hq*h)}`:''}`;
+ }
+}
+const hppMini=(cls,l,v,s='')=>`<div class="mini ${cls}"><small>${l}</small><b>${v}</b><span>${s}</span></div>`;
+const hppKet=t=>`<p class="small muted hpp-ket">🔒 Hanya terlihat oleh akun berizin HPP. Memakai HPP terbaru di menu Nilai HPP.${t?` <b>${n(t)} item selisih belum punya HPP</b>, jadi belum ikut dihitung.`:''}</p>`;
+let hppSeq=0;
+async function hppSO(id){
+ if(!state.hpp)return;
+ const seq=++hppSeq;hppIsi();
+ try{
+  const d=await silently(()=>rpc('hpp_so',{p_cycle:id})),box=$('#hppBox');
+  if(seq!==hppSeq||!box||!d.item||!state.hpp)return;
+  box.innerHTML=`<div class="mini-row">${hppMini('','Nilai sistem (HPP)',rp(d.sistem))}${hppMini('','Nilai fisik (HPP)',rp(d.fisik))}${hppMini('r','Kurang (HPP)',rp(-d.kurang))}${hppMini('g','Lebih (HPP)',rp(d.lebih,true))}${hppMini('o','Net selisih (HPP)',rp(d.lebih-d.kurang,true))}</div>${hppKet(d.tanpa_selisih)}`;
+ }catch(ex){hppTutup(ex)}
+}
+// BA dihitung dari isi BA yang tampil, jadi tetap benar walau detail SO sudah dibersihkan.
+async function hppBA(h,lines,grand,total){
+ if(!state.hpp||!lines.length)return;
+ const seq=++hppSeq;
+ // BA Partial di layar dibatasi 300 item, jadi nilainya dihitung dari isi BA lengkap.
+ try{if(lines.length<total)lines=(await silently(()=>baIsi([h.id]))).docs[0]?.semua||lines;await hppAmbil(lines.map(l=>l.item_name))}catch(ex){if(!hppTutup(ex))$$('.hpp-tag').forEach(e=>e.remove());return}
+ const box=$('#hppBox');if(seq!==hppSeq||!box||!state.hpp)return;
+ hppIsi();
+ let kurang=0,lebih=0,sistem=0,tanpa=0;
+ for(const l of lines){const c=hppMap.get(l.item_name),d=Number(l.diff_qty)||0;if(c==null){if(d)tanpa++;continue}sistem+=l.system_qty*c;if(d<0)kurang-=d*c;else lebih+=d*c}
+ const semua=lines.length>=total;
+ box.innerHTML=`<div class="card hpp-card"><div class="card-head"><h3>Nilai selisih menurut HPP</h3>${semua?btn('Unduh CSV nilai HPP','hpp-ba-csv','outline'):''}</div>
+  <div class="mini-row">${grand?hppMini('','Nilai sistem',rp(sistem)):''}${hppMini('r','Kurang',rp(-kurang))}${hppMini('g','Lebih',rp(lebih,true))}${hppMini('o','Net selisih',rp(lebih-kurang,true))}</div>
+  ${semua?'':`<p class="small muted">Dihitung dari ${n(lines.length)} item yang tampil, dari ${n(total)} item selisih.</p>`}${hppKet(tanpa)}
+  <p class="small muted">Nilai ini tidak ikut tercetak dan tidak ada di CSV atau HTML BA.</p></div>`;
+ state.hppBA={h,lines};
+ const isi=(id,v)=>{const e=$('#baPrint '+id);if(e)e.textContent='Menurut HPP: '+rp(v)};isi('.hpp-kurang',kurang);isi('.hpp-lebih',lebih);
+}
+ACT['hpp-ba-csv']=()=>{
+ const {h,lines}=state.hppBA||{};if(!lines||!state.hpp)return;
+ baSaveFile(csvTeks([['No BA','Toko','Nama Item','System','Actual','Selisih','HPP','Nilai Sistem','Nilai Selisih','Alasan'],...lines.map(l=>{const c=hppMap.get(l.item_name),d=Number(l.diff_qty)||0;return [h.ba_no,h.store_name,l.item_name,Number(l.system_qty),Number(l.actual_qty),d,c??'',c==null?'':l.system_qty*c,c==null?'':d*c,l.reason||'']})]),`RAHASIA_NILAI_HPP_${String(h.ba_no).replace(/[^\w-]+/g,'-')}.csv`,'text/csv;charset=utf-8');
+};
+async function showHpp(){
+ if(!state.hpp)throw Error('Menu ini hanya untuk akun yang diberi izin HPP oleh Admin.');
+ const live=viewTicket();let toko;
+ try{[state.hpp,toko]=await Promise.all([rpc('hpp_status'),rpc('hpp_toko')]);if(!state.hpp?.akses)throw Object.assign(Error('Izin HPP akun ini sudah dicabut.'),{code:'42501'})}
+ catch(ex){hppTutup(ex);throw ex}
+ live();const s=state.hpp,sum=k=>toko.reduce((a,x)=>a+Number(x[k]),0);
+ if(!toko.some(x=>x.code===hppView.store))hppView.store=toko.some(x=>x.code===state.store&&x.item)?state.store:toko.find(x=>x.item)?.code||toko[0]?.code||'';
+ hppFile=null;
+ $('#content').innerHTML=`<div class="card"><div class="card-head"><div><h3>File HPP</h3><p class="small muted">${s.total?`${n(s.total)} item punya HPP · diperbarui ${fmtDT(s.updated_at)}`:'Belum ada HPP. Unggah file Item Library dari Moka.'}</p></div></div>
+  <label class="dropzone"><b>⬆ Pilih file Item Library (CSV)</b><small>Kolom yang dibaca: Items Name, SKU, dan Cost Amount. Item dengan HPP kosong atau 0 dilewati, HPP lama tidak dihapus.</small><input type="file" id="hppInput" accept=".csv,text/csv" data-change="hpp-file"/></label>
+  <div id="hppInfo" class="small muted">Belum ada file dipilih.</div><div class="row" id="hppSimpan"></div></div>
+ ${s.total?`<div class="card"><div class="card-head"><h3>Nilai persediaan per toko</h3><b>${rp(sum('nilai'))}</b></div><p class="small muted">Stok sistem di inventory terakhir × HPP.</p>
+  <div class="tablewrap"><table><thead><tr><th>Toko</th><th class="num">Item</th><th class="num">Stok</th><th class="num">Nilai HPP</th><th class="num">Ada stok, belum ada HPP</th><th></th></tr></thead><tbody>${toko.map(x=>`<tr><td><b>${escapeHTML(x.name)}</b><br><small class="muted">${escapeHTML(x.area||'')}</small></td><td class="num">${n(x.item)}</td><td class="num">${n(x.qty)}</td><td class="num"><b>${rp(x.nilai)}</b></td><td class="num">${Number(x.tanpa_stok)?`<button class="link-btn" data-act="hpp-toko" data-v="${escapeHTML(x.code)}" data-f="KOSONG">${n(x.tanpa_stok)}</button>`:'0'}</td><td>${x.item?`<button class="btn outline sm" data-act="hpp-toko" data-v="${escapeHTML(x.code)}" data-f="ALL">Lihat item</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Belum ada toko.</td></tr>'}</tbody></table></div></div>
+ <div class="card" id="hppItems"></div>`:''}`;
+ if(s.total&&hppView.store)await hppDaftar();
+}
+async function hppDaftar(){
+ const v=hppView,box=$('#hppItems');if(!box)return;const key=JSON.stringify([v.store,v.search,v.filter,v.offset]);
+ const d=await rpc('hpp_items',{p_store:v.store,p_search:v.search,p_filter:v.filter,p_offset:v.offset,p_limit:50}).catch(ex=>{hppTutup(ex);throw ex});
+ if(!box.isConnected||key!==JSON.stringify([v.store,v.search,v.filter,v.offset]))return;v.total=d.total;
+ box.innerHTML=`<div class="card-head"><div><h3>Nilai per item · ${escapeHTML(labelStore(v.store))}</h3><p class="small muted">${n(d.total)} item · ${rp(d.nilai)}</p></div>${btn('Unduh CSV nilai HPP','hpp-csv','outline')}</div>
+  <div class="toolbar"><div class="seg">${[['ALL','Semua'],['ADA','Ada HPP'],['KOSONG','Belum ada HPP']].map(([k,l])=>`<button class="${v.filter===k?'on':''}" data-act="hpp-filter" data-v="${k}">${l}</button>`).join('')}</div>
+   <input id="hppCari" class="input grow" maxlength="120" placeholder="Cari nama item" value="${escapeHTML(v.search)}"/>${btn('Cari','hpp-cari','outline')}</div>
+  <div class="tablewrap"><table><thead><tr><th>Item</th><th class="num">Stok</th><th class="num">HPP</th><th class="num">Nilai</th></tr></thead><tbody>${d.items.map(x=>`<tr><td>${escapeHTML(x.name)}<br><small class="muted">${escapeHTML(x.category||'')}</small></td><td class="num">${n(x.qty)}</td><td class="num">${x.hpp==null?'<span class="muted">belum ada</span>':rp(x.hpp)}</td><td class="num"><b>${x.nilai==null?'—':rp(x.nilai)}</b></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Tidak ada item.</td></tr>'}</tbody></table></div>
+  <div class="pager"><span class="small muted">${n(d.total?v.offset+1:0)}–${n(Math.min(v.offset+50,d.total))} dari ${n(d.total)} item</span><div class="row">${btn('← Sebelumnya','hpp-prev','outline')}${btn('Berikutnya →','hpp-next','outline')}</div></div>`;
+ $('#hppCari').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('[data-act="hpp-cari"]').click()}};
+}
+ACT['hpp-toko']=async el=>{Object.assign(hppView,{store:el.dataset.v,filter:el.dataset.f,search:'',offset:0});await hppDaftar();$('#hppItems')?.scrollIntoView({behavior:'smooth',block:'start'})};
+ACT['hpp-filter']=async el=>{Object.assign(hppView,{filter:el.dataset.v,search:$('#hppCari').value.trim(),offset:0});await hppDaftar()};
+ACT['hpp-cari']=async()=>{Object.assign(hppView,{search:$('#hppCari').value.trim(),offset:0});await hppDaftar()};
+ACT['hpp-prev']=async()=>{if(!hppView.offset)return;hppView.offset=Math.max(0,hppView.offset-50);await hppDaftar()};
+ACT['hpp-next']=async()=>{if(hppView.offset+50>=hppView.total)return;hppView.offset+=50;await hppDaftar()};
+ACT['hpp-csv']=async()=>{
+ const v=hppView,d=await rpc('hpp_items',{p_store:v.store,p_search:v.search,p_filter:v.filter,p_offset:0,p_limit:20000});
+ baSaveFile(csvTeks([['Toko','Nama Item','Kategori','Stok','HPP','Nilai'],...d.items.map(x=>[labelStore(v.store),x.name,x.category,Number(x.qty),x.hpp??'',x.nilai??''])]),`RAHASIA_NILAI_HPP_${v.store}_${iso(new Date())}.csv`,'text/csv;charset=utf-8');
+};
+function hppBaca(teks){
+ const rows=parseCSV(teks),head=rows.shift().map(normHead),kol=a=>a.map(normHead).map(x=>head.indexOf(x)).find(i=>i>=0)??-1;
+ const cn=kol(['Items Name (Do Not Edit)','Items Name','Item Name','Name - Variant','NAME_VARIANT','Nama Item']),cc=kol(['Cost Amount','HPP','Cost','Unit Cost']),cs=kol(['SKU']);
+ if(cn<0||cc<0)throw Error('File harus memuat kolom nama item (Items Name) dan HPP (Cost Amount).');
+ const out=new Map();let kosong=0;
+ rows.forEach((v,i)=>{
+  const name=String(v[cn]||'').replace(/\s+/g,' ').trim(),teksHpp=String(v[cc]||'').trim();
+  if(!name)throw Error(`Baris ${i+2}: nama item kosong.`);
+  if(teksHpp&&!/^\d{1,12}([.,]\d{1,2})?$/.test(teksHpp))throw Error(`Baris ${i+2} (${name}): HPP "${teksHpp}" tidak terbaca. Tulis angka saja tanpa titik ribuan, misalnya 29885.`);
+  const h=Number(teksHpp.replace(',','.')||0),k=name.toUpperCase();
+  if(!h){kosong++;return}
+  if(out.has(k)&&out.get(k).hpp!==h)throw Error(`Nama item "${name}" muncul dua kali dengan HPP berbeda. Perbaiki file dulu.`);
+  out.set(k,{name,sku:cs>=0?String(v[cs]||'').trim():'',hpp:h});
+ });
+ if(!out.size)throw Error('Tidak ada item dengan HPP di file ini.');
+ return{rows:[...out.values()],kosong};
+}
+CHG['hpp-file']=async el=>{
+ hppFile=null;$('#hppSimpan').innerHTML='';const f=el.files[0];if(!f)return;
+ try{
+  if(f.size>20*1024*1024)throw Error('File lebih dari 20 MB.');
+  hppFile=hppBaca(await f.text());
+  $('#hppInfo').textContent=`Siap: ${n(hppFile.rows.length)} item punya HPP. ${n(hppFile.kosong)} item HPP-nya kosong atau 0, jadi dilewati.`;
+  $('#hppSimpan').innerHTML=btn('Simpan HPP','hpp-simpan','primary');
+ }catch(ex){$('#hppInfo').textContent=ex.message;throw ex}
+};
+ACT['hpp-simpan']=async()=>{
+ if(!hppFile)return;
+ const d=await rpc('hpp_upload',{p_rows:hppFile.rows});hppMap=new Map();hppFile=null;
+ toast(`HPP tersimpan: ${n(d.baru)} item baru, ${n(d.diperbarui)} diperbarui.`);await render();
+};
+
 /* ---------- Manajemen Akses (Admin) ---------- */
 async function showAdmin(){
  const live=viewTicket();
  if(!isAdmin())throw Error('Akses Admin saja.');
- const [registered,pending,mapping,storeList,apprList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
-  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null),g54Rpc('access_issues',{}).catch(()=>null)]);
+ const [registered,pending,mapping,storeList,apprList,,hppList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
+  rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null),g54Rpc('access_issues',{}).catch(()=>null),rpc('hpp_akses_list').catch(()=>null)]);
  const apprMap=new Map((apprList||[]).map(x=>[x.id,!!x.grand_approver]));
  const users=registered||[],unknown=pending||[],map=g54GroupMapping(mapping||[]);
  const spvs=users.filter(x=>x.role==='spv'&&x.active!==false);
@@ -2977,13 +3118,13 @@ async function showAdmin(){
    <div class="toolbar"><select class="input select grow" id="newUser"><option value="">Pilih akun belum aktif</option>${unknown.map(x=>`<option value="${escapeHTML(x.id)}">${escapeHTML(x.email)}</option>`).join('')}</select><select class="input select" id="newRole"><option value="store">STORE</option><option value="spv">SPV</option><option value="admin">ADMIN</option></select><select class="input select" id="newStore"><option value="">Pilih toko (khusus Store)</option>${state.stores.map(s=>`<option value="${escapeHTML(s.code)}">${escapeHTML(s.name)}</option>`).join('')}</select><input class="input grow" id="newName" maxlength="80" placeholder="Nama lengkap (opsional)"/>${btn('Aktifkan User','activate-user','primary')}</div>
   </div>
   <div class="card"><div class="card-head"><h3>2. Akun Aktif</h3><span class="muted small">${n(users.length)} akun</span></div>
-   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${g54StoreCell(x)}</td><td>${g54SpvCell(x)}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
+   <div class="tablewrap"><table><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}${hppList?'<th title="Boleh melihat dan mengunggah HPP">Izin HPP</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${g54StoreCell(x)}</td><td>${g54SpvCell(x)}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}${hppList?`<td>${(x.role==='admin'||x.role==='spv')&&(!off||hppList.includes(x.id))?`<label class="small"><input type="checkbox" data-change="hpp-izin" data-id="${escapeHTML(x.id)}" ${hppList.includes(x.id)?'checked':''}/> Lihat HPP</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
     <td>${isMe?'<span class="muted small">Akun Anda</span>':`<div style="display:flex;gap:6px;flex-wrap:wrap;min-width:250px">
       ${g54Available&&!off?`<button class="btn primary sm" data-act="g54-access" data-id="${escapeHTML(x.id)}">Ubah toko/role</button>`:''}
       <button class="btn outline sm" data-act="admin-pass" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-name="${escapeHTML(x.name||'')}">Ubah password</button>
       <button class="btn outline sm" data-act="admin-active" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-on="${off?0:1}">${off?'Aktifkan':'Nonaktifkan'}</button>
       <button class="btn danger sm" data-act="admin-delete" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" ${off?'':'disabled title="Nonaktifkan dulu sebelum dihapus"'}>Hapus</button>
-     </div>`}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada akun.</td></tr>'}</tbody></table></div></div>
+     </div>`}</td></tr>`}).join('')||'<tr><td colspan="9" class="empty">Belum ada akun.</td></tr>'}</tbody></table></div></div>
   ${storeAdminHTML(storeList)}
   <div class="card"><div class="card-head"><h3>4. SPV Mapping per Toko</h3><span class="muted small">${n(map.filter(x=>x.spv_users.length).length)} / ${n(map.length)} toko sudah punya SPV</span></div>
    <p class="small muted">Pilih area dan SPV untuk tiap toko. ${g54Available?'Klik <b>Atur SPV</b> untuk memilih satu atau beberapa SPV; SPV lain di toko itu tidak ikut terhapus.':'Perubahan tersimpan otomatis.'} SPV hanya melihat toko yang dipetakan kepadanya.</p>
@@ -3549,11 +3690,12 @@ async function showGrandAll({live,stale,list,head,store}){
   <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${[...(canManage()&&a.stok!=null?['EMPTY_STOK']:[]),'TALLY','TUNGGU','AUTO0','LUAR'].map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
    ${pick||g.filter!=='ALL'?btn('Tampilkan semua SKU','gcov-reset','ghost sm'):''}</div>
   <div class="tablewrap"><table class="gcov-table"><thead><tr><th>Item &amp; Warna</th><th>Status</th><th>SO / Tim</th><th>Hitungan</th><th class="num">Total</th></tr></thead><tbody>
-  ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}</td><td>${st(x)}</td><td class="small">${x.so?`<span class="mono" style="white-space:nowrap">${escapeHTML(no.get(x.so)||'Grand SO')}</span>${x.team?` <span class="team-tag">${escapeHTML(x.team)}</span>`:''}`:'<span class="muted">—</span>'}</td><td class="small">${gcovQty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
+  ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}${hppTag(x.name,x.total,null)}</td><td>${st(x)}</td><td class="small">${x.so?`<span class="mono" style="white-space:nowrap">${escapeHTML(no.get(x.so)||'Grand SO')}</span>${x.team?` <span class="team-tag">${escapeHTML(x.team)}</span>`:''}`:'<span class="muted">—</span>'}</td><td class="small">${gcovQty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
   </tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?g.offset+1:0)}–${n(Math.min(g.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','gcov-prev','outline')}${btn('Berikutnya →','gcov-next','outline')}</div></div>
  </div>`;
  if(live){const w=$('.gcov-table')?.closest('.tablewrap');if(w)w.scrollLeft=keepX;scrollTo(0,keepY);markFresh()}
+ hppIsi();
 }
 async function showGrandCov({live=false}={}){
  const seq=++gcovSeq,stale=()=>seq!==gcovSeq||state.page!=='coverage'||state.cov.tab==='ITEM'||state.cov.skipMode;
@@ -3632,11 +3774,12 @@ async function showGrandCov({live=false}={}){
   <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${more.map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
    ${team||g.filter!=='ALL'?btn('Tampilkan semua SKU','gcov-reset','ghost sm'):''}</div>
   <div class="tablewrap"><table class="gcov-table"><thead><tr><th>Item &amp; Warna</th><th>Status</th><th>Tim</th><th>Hitungan</th><th class="num">Total</th></tr></thead><tbody>
-  ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}</td><td>${st(x)}</td><td>${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:'<span class="muted">—</span>'}</td><td class="small">${qty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
+  ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}${hppTag(x.name,x.total,null)}</td><td>${st(x)}</td><td>${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:'<span class="muted">—</span>'}</td><td class="small">${qty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
   </tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total_filtered?g.offset+1:0)}–${n(Math.min(g.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','gcov-prev','outline')}${btn('Berikutnya →','gcov-next','outline')}</div></div>
  </div>`;
  if(live){const w=$('.gcov-table')?.closest('.tablewrap');if(w)w.scrollLeft=keepX;scrollTo(0,keepY);markFresh()}
+ hppIsi();
  // Status live untuk baris yang baru sebagian terisi menyusul setelah halaman tampil.
  const miss=acc&&!own?d.items.filter(x=>!acc.status_item[x.sku]&&x.isi!=='LUAR'&&(x.isi!=='EMPTY'||d.teams.some(t=>t.fin))&&x.total==null):[];
  if(miss.length)silently(()=>askAcc({p_skus:miss.map(x=>x.sku)})).then(z=>{
@@ -4351,11 +4494,11 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo
    <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
    <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
-   <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}</td></tr>
+   <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}${full||!state.hpp?'':'<small class="hpp-tag on no-print hpp-kurang"></small>'}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}${full||!state.hpp?'':'<small class="hpp-tag on no-print hpp-lebih"></small>'}</td></tr>
   </tbody></table>
   ${total?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung pada Grand SO (${n(lines.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan`:'Daftar item selisih'}${!full&&lines.length<total?` (menampilkan ${n(lines.length)} dari ${n(total)} item, urut selisih terbesar; unduh untuk daftar lengkap)`:''}:</p>
   <div class="tablewrap ba-lines"><table><colgroup><col style="width:34%"/><col style="width:9%"/><col style="width:9%"/><col style="width:7%"/><col style="width:41%"/></colgroup><thead><tr><th>Nama item</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
-  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"${full&&l.pic?` data-p="${escapeHTML(l.pic)}"`:''}><td class="ba-item-name">${escapeHTML(l.item_name)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
+  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"${full&&l.pic?` data-p="${escapeHTML(l.pic)}"`:''}><td class="ba-item-name">${escapeHTML(l.item_name)}${full?'':hppTag(l.item_name,null,l.diff_qty)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
   </tbody></table></div>`:'<p class="ba-text">Tidak ada selisih. Seluruh item sesuai dengan sistem.</p>'}
   <div class="ba-sign">
    <div><span>SPV Toko</span><div class="ba-stamp">${stamp(h.spv_at,h.spv_name,'Belum ditandatangani')}</div></div>
@@ -4395,7 +4538,8 @@ async function loadBADetail(){
  ${history.length?`<div class="note info no-print"><b>Riwayat Revalidasi (${n(history.length)}):</b> ${history.slice(0,3).map(x=>`#${n(x.revision)} · ${fmtDT(x.at)} · ${escapeHTML(x.user||'')} — ${escapeHTML(x.reason)}`).join(' | ')}</div>`:''}
  ${grand?`<div class="note info no-print"><b>BA Grand SO:</b> memuat seluruh item yang dihitung, baik selisih maupun sesuai sistem, sebagai acuan stok keseluruhan. CSV Adjust Moka tetap hanya berisi item selisih.${h.approver_name?` <b>Approver Manager: ${escapeHTML(h.approver_name)}</b>${h.approver===state.me.id?' (Anda)':''}.`:''}</div>`:''}
  ${canEditReason?`<div class="note info no-print">Kolom Alasan dapat dikoreksi per item sebelum tanda tangan SPV${grand?' (pada Grand SO semua item bisa diberi alasan/keterangan)':''}. Perubahan tersimpan otomatis setelah kolom ditinggalkan.</div>`:''}
- ${pending?'':baArticle(h,s,lines,total,false,canEditReason,grand)}`;
+ ${pending?'':`<div id="hppBox" class="no-print"></div>${baArticle(h,s,lines,total,false,canEditReason,grand)}`}`;
+ if(!pending)hppBA(h,lines,grand,total);
 }
 ACT['ba-revalidate']=async el=>{
  await baFlushReasons();
@@ -4584,15 +4728,16 @@ async function baDownload(ids){
  toast(gabung.length?`${n(masuk.length)} BA Grand digabung menjadi ${n(gabung.length)} BA utuh${docs.length>masuk.length?`, ${n(docs.length-masuk.length)} BA lain tetap terpisah`:''}. Semua ditandai sudah diekspor.`:`${n(docs.length)} BA diunduh dan ditandai sudah diekspor.`);
 }
 // CSV adjust untuk Moka: No BA, Item Name, Qty Selisih (hanya item yang selisih). Satu file gabungan.
-function baAdjNote(h){
+// Kode Note: SO.G untuk Grand SO, SO.P untuk Partial SO.
+function baAdjNote(h,grand){
  const d=new Date(h.created_at);
  const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Makassar',day:'2-digit',month:'2-digit',year:'numeric'}).formatToParts(d);
  const g=t=>p.find(x=>x.type===t)?.value||'';
- return `ADJ SO.P ${String(h.store_code||'').replace(/-/g,' ')} ${g('day')}/${g('month')}/${g('year')}`;
+ return `ADJ SO.${grand?'G':'P'} ${String(h.store_code||'').replace(/-/g,' ')} ${g('day')}/${g('month')}/${g('year')}`;
 }
-function baAdjCsvText(docs){
+function baAdjCsvText(docs,jenis){
  const rows=[['No BA','Item Name','Qty Selisih','Note']];
- docs.forEach(d=>{const note=baAdjNote(d.header);d.lines.forEach(l=>rows.push([d.header.ba_no,l.item_name,l.diff_qty,note]))});
+ docs.forEach(d=>{const note=baAdjNote(d.header,jenis.get(d.header.id)==='GRAND');d.lines.forEach(l=>rows.push([d.header.ba_no,l.item_name,l.diff_qty,note]))});
  return '\uFEFF'+rows.map(r=>r.map(v=>typeof v==='number'?String(v):'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
 }
 function baSaveFile(text,fname,type){
@@ -4606,7 +4751,9 @@ async function baAdjCsv(ids){
  const docs=await rpc('ba_export',{p_bas:ids});
  const rowsN=docs.reduce((t,d)=>t+d.lines.length,0);
  const fname=docs.length===1?'ADJ_'+docs[0].header.ba_no.replace(/[\/\\]+/g,'-')+'.csv':`ADJ_GABUNGAN_${iso(new Date())}_${docs.length}BA.csv`;
- baSaveFile(baAdjCsvText(docs),fname,'text/csv;charset=utf-8');
+ const jenis=new Map((baState().all||[]).map(x=>[x.id,x.so_type])),cari=docs.map(d=>d.header.id).filter(id=>!jenis.get(id));
+ if(cari.length){const all=await baAllLines(cari);cari.forEach(id=>jenis.set(id,all.has(id)?'GRAND':'PARTIAL'))}
+ baSaveFile(baAdjCsvText(docs,jenis),fname,'text/csv;charset=utf-8');
  toast(`CSV adjust diunduh: ${n(docs.length)} BA, ${n(rowsN)} baris selisih.`);
 }
 ACT['ba-adj-csv']=async()=>{await baAdjCsv([baState().open])};
@@ -4659,7 +4806,7 @@ CHG['ba-pick']=async el=>{const b=baState();b.sel=b.sel||new Set();el.checked?b.
 CHG['ba-pick-all']=async el=>{const b=baState();b.sel=b.sel||new Set();baFiltered(b).forEach(x=>el.checked?b.sel.add(x.id):b.sel.delete(x.id));await render()};
 CHG['ba-store']=async el=>{const b=baState();b.store=el.value;await render()};
 
-ACT['ba-create']=async el=>{const r=await rpc('ba_create',{p_cycle:el.dataset.id});toast(r.existed?`BA sudah ada: ${r.ba_no}`:`BA dibuat: ${r.ba_no}`);const b=baState();b.open=r.id;state.validation.open=false;state.page='ba';await render()};
+ACT['ba-create']=async el=>{const r=await rpc('ba_create',{p_cycle:el.dataset.id});toast(r.existed?`BA sudah ada: ${r.ba_no}`:'BA dibuat. Nomornya tertera di BA ini.');const b=baState();b.open=r.id;state.validation.open=false;state.page='ba';await render()};
 ACT['ba-sign']=async el=>{await baFlushReasons();const lv=el.dataset.level;if(!confirm(lv==='SPV'?'Tanda tangani BA ini sebagai SPV? Nama dan waktu Anda akan tercatat.':'Setujui BA ini sebagai Manager? Nama dan waktu Anda akan tercatat.'))return;if(lv==='MGR'&&baState().hasMeta){const r=await rpc('ba_mgr_sign',{p_bas:[el.dataset.id]});if(!r.done)throw Error('BA tidak bisa disetujui: '+((r.reasons||[])[0]||'sudah disetujui atau belum ditandatangani SPV.'))}else await rpc('ba_sign',{p_ba:el.dataset.id,p_level:lv});toast('BA berhasil ditandatangani.');await render()};
 CHG['ba-adj']=async el=>{await rpc('ba_adjust',{p_ba:el.dataset.id,p_done:el.checked});toast(el.checked?'BA ditandai sudah di-adjust.':'Tanda adjust dibatalkan.');await render()};
 
@@ -4756,7 +4903,7 @@ const AUTO_REFRESH_PAGES=new Set(['dashboard','schedule','export','versions','dr
 function isTypingAny(){const a=document.activeElement;return !!(a&&a.closest&&a.closest('#content, .modal')&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))}
 const modalOpen=()=>!!document.querySelector('.modal')||!!state.builder;
 function canAutoRefresh(){
- if(!state.me||isTypingAny()||upRows.length||modalOpen())return false;
+ if(!state.me||isTypingAny()||upRows.length||hppFile||modalOpen())return false;
  if(AUTO_REFRESH_PAGES.has(state.page))return true;
  if(state.page==='validation')return !state.validation.open;
  if(state.page==='ba')return !(state.ba&&state.ba.open);
@@ -4861,10 +5008,10 @@ async function showSummary(){
   <div class="sum-meta small muted">Mulai ${fmtDT(d.started_at)} · Submit ${fmtDT(d.submitted_at)} · Approve ${fmtDT(d.approved_at)}${d.approved_by?` oleh ${escapeHTML(d.approved_by)}`:''}</div></div>
  <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(Number(s.tally)||0,done)}</span>`)}${mini('g',L_QTY,accQHTML(id),accSHTML(id))}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
  ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}${mini('','Nilai Sistem',rp(s.sys_value),'')}${mini('r','Kurang',rp(s.missing_value),'nilai')}${mini('g','Lebih',rp(s.surplus_value),'nilai')}</div>`:''}
- <div id="acc69"></div>${driveCard}
+ <div id="acc69"></div><div id="hppBox"></div>${driveCard}
  <div id="arcBox"></div>
  ${mgr&&!d.archived&&['SUBMITTED','APPROVED'].includes(d.status)?`<div class="row">${btn('Buka detail Validasi','val-open','outline',{id:d.cycle_id,store:d.store_code})}</div>`:''}`;
- accFill([id]);
+ accFill([id]);if(!d.archived)hppSO(id);
  if(d.status==='APPROVED'){state.arc={cycle:id,filter:'VARIANCE',search:'',offset:0,variance:Number(s.variance)||0};await loadArchiveItems()}
 }
 
@@ -4884,8 +5031,9 @@ async function loadArchiveItems(){
   ${d.available?`<div class="toolbar"><div class="seg"><button class="${a.filter==='VARIANCE'?'on':''}" data-act="arc-filter" data-v="VARIANCE">Selisih</button><button class="${a.filter==='ALL'?'on':''}" data-act="arc-filter" data-v="ALL">Semua item</button></div>
    <input id="arcSearch" class="input grow" placeholder="Cari nama item" maxlength="120" value="${escapeHTML(a.search)}"/>${btn('Cari','arc-find','outline')}</div>
   <div class="tablewrap"><table><thead><tr><th>Item</th>${store?'':'<th class="num">Sistem</th>'}${POS.map(([,l])=>`<th class="num">${l}</th>`).join('')}<th class="num">Aktual</th>${store?'':'<th class="num">Selisih</th>'}<th>Status</th><th>Alasan</th></tr></thead><tbody>
-  ${d.items.map(x=>`<tr><td>${escapeHTML(x.name)}<br><small class="muted">${escapeHTML(x.category||'')}${x.team?' · '+escapeHTML(x.team):''}</small></td>${store?'':`<td class="num">${trackNum(x.system)}</td>`}${POS.map(([k])=>`<td class="num">${trackNum(x[k])}</td>`).join('')}<td class="num"><b>${trackNum(x.actual)}</b></td>${store?'':`<td class="num">${signed(x.diff)}</td>`}<td>${chip(x.status)}</td><td class="small">${escapeHTML(x.reason||'—')}</td></tr>`).join('')||`<tr><td colspan="10" class="empty">${a.filter==='VARIANCE'&&!a.search?'Tidak ada item selisih.':'Tidak ada item.'}</td></tr>`}</tbody></table></div>
+  ${d.items.map(x=>`<tr><td>${escapeHTML(x.name)}<br><small class="muted">${escapeHTML(x.category||'')}${x.team?' · '+escapeHTML(x.team):''}</small>${hppTag(x.name,null,x.diff)}</td>${store?'':`<td class="num">${trackNum(x.system)}</td>`}${POS.map(([k])=>`<td class="num">${trackNum(x[k])}</td>`).join('')}<td class="num"><b>${trackNum(x.actual)}</b></td>${store?'':`<td class="num">${signed(x.diff)}</td>`}<td>${chip(x.status)}</td><td class="small">${escapeHTML(x.reason||'—')}</td></tr>`).join('')||`<tr><td colspan="10" class="empty">${a.filter==='VARIANCE'&&!a.search?'Tidak ada item selisih.':'Tidak ada item.'}</td></tr>`}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(d.total?a.offset+1:0)}–${n(Math.min(a.offset+50,d.total))} dari ${n(d.total)} item</span><div class="row">${btn('← Sebelumnya','arc-prev','outline')}${btn('Berikutnya →','arc-next','outline')}</div></div>`:''}</div>`;
+ hppIsi();
 }
 ACT['arc-filter']=async el=>{const a=state.arc;a.filter=el.dataset.v;a.search=$('#arcSearch')?.value.trim()||'';a.offset=0;await loadArchiveItems()};
 ACT['arc-find']=async()=>{const a=state.arc;a.search=$('#arcSearch').value.trim();a.offset=0;await loadArchiveItems()};
