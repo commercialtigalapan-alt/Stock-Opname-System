@@ -1,8 +1,8 @@
-import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
+import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs sendiri, tidak bergantung pada esm.sh
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v082';
+export const APP_VERSION='20261230-v083';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -143,14 +143,29 @@ const canManage=()=>state.me.role==='admin'||state.me.role==='spv';
 const btn=(label,act,kind='',attrs={})=>`<button class="btn ${kind}" data-act="${act}"${Object.entries(attrs).map(([k,v])=>` data-${k}="${escapeHTML(v)}"`).join('')}>${label}</button>`;
 const ACT={};
 const CHG={};
+/* ---------- v83: tampilan lama tidak boleh menimpa halaman yang sedang dibuka ----------
+   Setiap fungsi halaman mengambil tiket sebelum meminta data. Bila sesudahnya pengguna sudah pindah menu atau
+   halaman yang sama sudah dimuat ulang, hasil lama dibuang diam-diam. */
+const STALE=Object.assign(new Error('Tampilan sudah berganti'),{stale:true});
+let viewSeq=0;
+const viewTicket=()=>{const seq=++viewSeq,page=state.page;return ()=>{if(seq!==viewSeq||page!==state.page)throw STALE}};
+// Pesan untuk pengguna: fungsi server yang belum dipasang dan koneksi putus dijelaskan dengan kata biasa.
+function errText(ex){
+ const m=String(ex?.message||'Terjadi kesalahan.');
+ const fn=(m.match(/tsi_so_\w+/)||[])[0];
+ if(ex?.code==='PGRST202'||/could not find the function|schema cache/i.test(m))return `Fitur ini belum aktif di server${fn?` (fungsi ${fn} belum ada)`:''}. Admin perlu menjalankan SQL terbaru di Supabase, lalu Refresh.`;
+ if(!ex?.code&&/failed to fetch|networkerror|load failed|fetch failed/i.test(m))return 'Internet terputus atau server tidak menjawab. Periksa koneksi, lalu coba lagi.';
+ return m;
+}
+const showErr=ex=>{if(!ex?.stale)toast(errText(ex),true)};
 
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-act]');if(!el)return;const fn=ACT[el.dataset.act];if(!fn)return;
  e.preventDefault();if(el.classList.contains('is-busy'))return;
  el.classList.add('is-busy');el.disabled=true;
- try{await fn(el)}catch(err){toast(err.message,true)}finally{if(el.isConnected){el.disabled=false;el.classList.remove('is-busy')}}
+ try{await fn(el)}catch(err){showErr(err)}finally{if(el.isConnected){el.disabled=false;el.classList.remove('is-busy')}}
 });
-document.addEventListener('change',async e=>{const el=e.target.closest('[data-change]');if(!el)return;const fn=CHG[el.dataset.change];if(!fn)return;try{await fn(el)}catch(err){toast(err.message,true)}});
+document.addEventListener('change',async e=>{const el=e.target.closest('[data-change]');if(!el)return;const fn=CHG[el.dataset.change];if(!fn)return;try{await fn(el)}catch(err){showErr(err)}});
 document.addEventListener('input',e=>{
  if(e.target.id==='covSkipNote'){state.cov.skipNote=e.target.value}
  else if(e.target.id==='cListSearch'){state.count.listQ=e.target.value;drawCountRows()}
@@ -197,14 +212,22 @@ const hexToRgb=h=>{const v=parseInt(h.slice(1),16);return[(v>>16)&255,(v>>8)&255
 const rgbToHex=c=>'#'+c.map(x=>Math.round(Math.max(0,Math.min(255,x))).toString(16).padStart(2,'0')).join('');
 const mixHex=(hex,target,t)=>{const a=hexToRgb(hex),b=hexToRgb(target);return rgbToHex(a.map((x,i)=>x+(b[i]-x)*t))};
 const luminance=hex=>{const c=hexToRgb(hex).map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*c[0]+0.7152*c[1]+0.0722*c[2]};
+const hexMemo=new Map();
+let colorKeys=null;
 function colorHex(name){
- const key=String(name||'').toUpperCase().replace(/[-\/_]+/g,' ').replace(/\s+/g,' ').trim();
+ const raw=String(name||'');let hex=hexMemo.get(raw);
+ if(!hex){hex=colorHexOf(raw);hexMemo.set(raw,hex)}
+ return hex;
+}
+function colorHexOf(name){
+ const key=name.toUpperCase().replace(/[-\/_]+/g,' ').replace(/\s+/g,' ').trim();
  if(COLOR_LIBRARY[key])return COLOR_LIBRARY[key];
  if(COLOR_EXACT[key])return COLOR_EXACT[key];
  // Nama produk yang mengandung keterangan model/seri tetap menggunakan warna
  // yang dikenali, dengan prioritas kecocokan frasa terpanjang.
- const known=Object.keys(COLOR_LIBRARY).sort((a,b)=>b.length-a.length).find(c=>
-   c.length>=4 && (key===c || key.startsWith(c+' ') || key.endsWith(' '+c) || key.includes(' '+c+' ')));
+ colorKeys??=Object.keys(COLOR_LIBRARY).filter(c=>c.length>=4).sort((a,b)=>b.length-a.length);
+ const known=colorKeys.find(c=>
+   (key===c || key.startsWith(c+' ') || key.endsWith(' '+c) || key.includes(' '+c+' ')));
  if(known)return COLOR_LIBRARY[known];
  const words=key.split(' ').filter(Boolean);
  const base=words.find(w=>COLOR_WORD[w]);
@@ -267,7 +290,6 @@ function rangeControlHTML(p,r){
 }
 const rangeOf=p=>p==='dash'?state.dash.range:p==='exp'?state.exp.range:state.sch.range;
 const rangeRefresh=p=>p==='dash'?showDashboard():p==='exp'?showExport():showSchedule();
-ACT['rng-clear']=async el=>{const r=rangeOf(el.dataset.p);r.kind='all';r.from='';r.to='';await rangeRefresh(el.dataset.p)};
 CHG['rng']=async el=>{
  const p=el.dataset.p,f=el.dataset.f,r=rangeOf(p);
  r[f]=el.value;
@@ -293,10 +315,7 @@ ACT['app-install']=async()=>{
  nbModal('installModal','Pasang aplikasi SO','Sekali saja di setiap perangkat',`<ol class="install-steps">${li.map(x=>`<li>${x}</li>`).join('')}</ol><p class="small muted">Setelah terpasang, buka dari ikon <b>SO Tigalapan</b>. Versi baru masuk otomatis, tidak perlu pasang ulang.</p>`);
 };
 if('serviceWorker' in navigator&&isSecureContext)addEventListener('load',()=>{
- navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(r=>{
-  const urls=performance.getEntriesByType('resource').map(x=>x.name).filter(u=>u.startsWith('https://esm.sh/'));
-  r.active?.postMessage({type:'CACHE',urls});
- }).catch(()=>{});
+ navigator.serviceWorker.register('sw.js').catch(()=>{});
 });
 // Tanpa internet: jangan tampilkan halaman login seolah-olah akun keluar.
 const netDown=e=>navigator.onLine===false||/failed to fetch|networkerror|load failed|fetch failed/i.test(e?.message||'');
@@ -443,7 +462,7 @@ async function softRefresh(){
  if(!state.stores.some(x=>x.code===state.store))state.store=me.store_code||state.stores[0]?.code||'';
  await refreshDashboard();
 }
-ACT['refresh']=async()=>{try{await softRefresh();await render();toast('Data diperbarui dari server')}catch(ex){toast(ex.message,true)}};
+ACT['refresh']=async()=>{try{await softRefresh();if(await render()!==false)toast('Data diperbarui dari server')}catch(ex){showErr(ex)}};
 ACT['app-reset']=()=>{location.reload()};
 ACT['logout']=async()=>{sessLeaving=true;$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
@@ -464,7 +483,7 @@ async function render(){
  if(state.page!=='count')leaveCountChannel();
  navPush();
  const m=PAGE[state.page]||PAGE.dashboard;$('#topTitle').textContent=m[0];$('#topSubtitle').textContent=m[1];
- const quiet=!!state.quiet;state.quiet=false;
+ const quiet=!!state.quiet,page=state.page;let ok=true;state.quiet=false;
  if(!quiet)$('#content').innerHTML=loadingHTML();
  try{
   updateNav();loadBadges().then(updateNav);state.cov.g.openAt=0;
@@ -482,10 +501,17 @@ async function render(){
   if(state.page==='summary')await showSummary();
   if(state.page==='versions')await showVersions();
   if(state.page==='drive')await showDrive();
+  if(!state.me)return;
   markFresh();
- }catch(ex){$('#content').innerHTML=`<div class="card"><div class="note warning">${escapeHTML(ex.message)}</div></div>`;toast(ex.message,true)}
+ }catch(ex){
+  if(ex?.stale||!state.me||(page!==state.page&&state.page!=='summary'))return;
+  // Penyegaran otomatis yang gagal tidak menghapus data yang sudah tampil.
+  if(!quiet||$('#content .loading-card'))$('#content').innerHTML=`<div class="card"><div class="note warning">${escapeHTML(errText(ex))}</div><div class="row">${btn('Coba lagi','refresh','outline')}</div></div>`;
+  showErr(ex);ok=false;
+ }
  const pill=$('#sysPill');if(pill){pill.classList.toggle('off',!state.online);pill.lastChild.textContent=state.online?'System Online':'Koneksi terputus'}
  updatePresence();
+ return ok;
 }
 // v57: ambil hanya data yang dipakai (seperti DSO). Bila SQL 057 belum ada atau gagal, kembali ke cara lama.
 let v57List=true,v57Badges=true,v57Links=true;
@@ -513,6 +539,7 @@ function trackDateTime(x){if(!x)return '—';const d=new Date(x);return Number.i
 function trackOptionValues(values,sel,allLabel){return `<option value="">${escapeHTML(allLabel)}</option>`+(values||[]).map(v=>`<option value="${escapeHTML(v)}" ${v===sel?'selected':''}>${escapeHTML(v)}</option>`).join('')}
 const trackNum=v=>v===null||v===undefined?'—':n(v);
 async function showTracking(){
+ const live=viewTicket();
  const t=state.tracking;
  if(state.me.role==='store')t.store=state.me.store_code;
  else if(t.store&&!state.stores.some(x=>x.code===t.store))t.store='';
@@ -531,7 +558,7 @@ async function showTracking(){
     <div><b>Alasan Store:</b> ${escapeHTML(r.store_note||'—')}</div><div><b>Alasan SPV:</b> ${escapeHTML(r.spv_note||'—')}</div>
     <div class="small muted">Referensi SO: ${escapeHTML(r.reference||'—')}</div>`;
  const cards=[['Aktivitas',sm.total],['Dihitung Fisik',sm.fisik],['Dilewati',sm.lewati],['Tally Approved',sm.tally],['Selisih Approved',sm.selisih]];
- $('#content').innerHTML=`<div class="card track-filter-card">
+ live();$('#content').innerHTML=`<div class="card track-filter-card">
   <div class="card-head"><div><h3>Tracking SO per Item</h3><p class="muted small">Lihat kapan item dihitung/dilewati, toko, petugas, hasil dan alasan. Filter dapat digabung.</p></div></div>
   <div class="track-filter-grid">
    <label>Toko${state.me.role==='store'?`<div class="track-readonly">${escapeHTML(labelStore(t.store))}</div>`:`<select id="trackStore" class="input select" data-change="track-store">${storeOptions(t.store,true)}</select>`}</label>
@@ -706,9 +733,11 @@ function dashReqs(){
   reportRpc('kpi',{p_store:d.store||null,p_type:d.type||null,p_from:from,p_to:to}),
   reportRpc('store_analytics',{p_type:d.type||null,p_from:from,p_to:to}),
   wantChart?reportRpc('accuracy_trend',{p_type:d.type||null,p_from:from,p_to:to,p_bucket:d.bucket}):Promise.resolve([]),
-  d.tab==='kpi'?reportRpc('rotation_dashboard'):Promise.resolve([]),refreshDashboard()];
+  // v83: tabel perputaran hanya tambahan. Bila gagal, bagian Dashboard lain tetap tampil.
+  d.tab==='kpi'?reportRpc('rotation_dashboard').catch(ex=>{if(!ex.code)throw ex;state.online=true;return null}):Promise.resolve([]),refreshDashboard()];
 }
 async function showDashboard(){
+ const live=viewTicket();
  const d=state.dash,[kpiRpc,analytics,trend,rotation]=await Promise.all(dashReqs());
  const spvs=[...new Set(analytics.flatMap(spvOf).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
  if(d.spv&&!spvs.includes(d.spv))d.spv='';
@@ -750,7 +779,7 @@ async function showDashboard(){
   <div class="store-grid" ${gridStyle(cards.length)}>${cards.length?cards.map(storeCard).join(''):'<div class="empty">Belum ada toko untuk filter ini.</div>'}</div>
   <div class="sec-title">Perputaran SO per Item & Toko <small>Riwayat hasil fisik SO APPROVED yang masih memiliki detail; tidak menghitung jadwal dan item dilewati.</small></div>
   <div class="tablewrap"><table class="rotation-table fit"><thead><tr><th>Toko</th><th class="num">SO Approved</th><th>SO terakhir</th><th class="num">Hari sejak SO</th><th class="num">Rata-rata jarak SO item</th><th class="num">Pengulangan item</th></tr></thead><tbody>
-    ${rotation.filter(x=>codes.has(x.store_code)).map(x=>`<tr><td><b>${escapeHTML(x.store_name)}</b></td><td class="num">${n(x.approved_so)}</td><td>${x.last_so_date?fmtDate(x.last_so_date):'—'}</td><td class="num">${x.days_since_last===null?'—':n(x.days_since_last)+' hari'}</td><td class="num"><b>${x.avg_item_days===null?'—':n(x.avg_item_days)+' hari'}</b></td><td class="num">${n(x.repeat_events)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Belum ada data SO disetujui.</td></tr>'}
+    ${!rotation?'<tr><td colspan="6" class="empty">Data perputaran belum aktif di server. Admin perlu menjalankan SQL terbaru di Supabase.</td></tr>':rotation.filter(x=>codes.has(x.store_code)).map(x=>`<tr><td><b>${escapeHTML(x.store_name)}</b></td><td class="num">${n(x.approved_so)}</td><td>${x.last_so_date?fmtDate(x.last_so_date):'—'}</td><td class="num">${x.days_since_last===null?'—':n(x.days_since_last)+' hari'}</td><td class="num"><b>${x.avg_item_days===null?'—':n(x.avg_item_days)+' hari'}</b></td><td class="num">${n(x.repeat_events)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">Belum ada data SO disetujui.</td></tr>'}
   </tbody></table></div>
   <p class="footerhint">Rata-rata perputaran dihitung dari jarak tanggal antar-SO untuk item yang sama. Nilai — berarti belum ada dua penghitungan fisik yang bisa dibandingkan. Data SO lama yang sudah dibersihkan tidak tersedia untuk perhitungan jarak item.</p>`;
  }
@@ -779,7 +808,7 @@ async function showDashboard(){
  if(d.tab==='act'){
   body=isAdmin()?'<div class="card" id="auditCard"></div>':'<div class="empty">Log aktivitas hanya tersedia untuk Admin.</div>';
  }
- $('#content').innerHTML=`<div class="card filter-card">
+ live();$('#content').innerHTML=`<div class="card filter-card">
   <div class="filters">
    <select class="input select" data-change="dash-spv" id="dSpv"><option value="">Semua SPV</option>${spvs.map(sp=>`<option value="${escapeHTML(sp)}" ${d.spv===sp?'selected':''}>${escapeHTML(sp)}</option>`).join('')}</select>
    <select class="input select" data-change="dash-filter" id="dStore"><option value="">Semua Store</option>${analytics.filter(bySpv).map(r=>`<option value="${escapeHTML(r.code)}" ${d.store===r.code?'selected':''}>${escapeHTML(r.name)}</option>`).join('')}</select>
@@ -806,7 +835,6 @@ function resetPage(p){
 }
 const rstHTML=p=>`<button class="btn ghost sm filter-reset" data-act="filters-reset" data-p="${p}" title="Kembalikan filter di blok ini ke awal">↺ Reset</button>`;
 ACT['filters-reset']=async el=>{resetPage(el.dataset.p);await render()};
-ACT['dash-reset']=async()=>{state.dash.spv='';state.dash.store='';state.dash.type='';state.dash.bucket='week';state.dash.range=newRange();await showDashboard()};
 
 /* ---------- Import CSV inventory ---------- */
 function parseCSV(text){
@@ -898,6 +926,7 @@ function schActions(r){
  return a.join('');
 }
 async function showSchedule(){
+ const live=viewTicket();
  const sc=state.sch;
  const [listRaw,sum]=await Promise.all([listSO({store:sc.store,open:true}),badgeCounts(sc.store).catch(()=>null)]);
  const rows=assignNo(listRaw);
@@ -916,7 +945,7 @@ async function showSchedule(){
   if(!groups.has(r.store_code))groups.set(r.store_code,{name:r.store_name,rows:[]});
   groups.get(r.store_code).rows.push(r);
  }
- $('#content').innerHTML=`${created && rows.some(r=>r.id===created.id)?`<div class="note success schedule-created" role="status">Jadwal berhasil disimpan untuk <b>${escapeHTML(labelStore(created.store))}</b> pada ${fmtDate(created.date)}. Nomor SO: <b>${escapeHTML(rows.find(r=>r.id===created.id)?.no||created.id)}</b>. Folder toko dibuka otomatis.</div>`:created?`<div class="note warning schedule-created" role="status">Pembuatan jadwal telah dikonfirmasi server, tetapi tidak ditemukan dalam daftar dengan filter saat ini. Periksa toko dan Refresh; referensi ${escapeHTML(created.id)}.</div>`:''}<div class="toolbar-top">
+ live();$('#content').innerHTML=`${created && rows.some(r=>r.id===created.id)?`<div class="note success schedule-created" role="status">Jadwal berhasil disimpan untuk <b>${escapeHTML(labelStore(created.store))}</b> pada ${fmtDate(created.date)}. Nomor SO: <b>${escapeHTML(rows.find(r=>r.id===created.id)?.no||created.id)}</b>. Folder toko dibuka otomatis.</div>`:created?`<div class="note warning schedule-created" role="status">Pembuatan jadwal telah dikonfirmasi server, tetapi tidak ditemukan dalam daftar dengan filter saat ini. Periksa toko dan Refresh; referensi ${escapeHTML(created.id)}.</div>`:''}<div class="toolbar-top">
   <div class="pills"><span class="pill-stat">Belum Selesai · ${n(open)}</span>${doneAll?`<span class="pill-stat ok" title="SO APPROVED tidak ditampilkan di sini. Lihat di menu Export / Ringkasan SO.">Selesai (disembunyikan) · ${n(doneAll)}</span>`:''}</div>
   <div class="toolbar-right"><select class="input select" data-change="sch-filter">${storeOptions(sc.store,true)}</select>
    ${btn('+ Partial SO','b-open','outline',{type:'PARTIAL'})}${btn('+ Grand SO','b-open','primary',{type:'GRAND'})}</div></div>
@@ -1037,7 +1066,6 @@ function grandPreviewHTML(g){
  </div>`;
 }
 // v52: Grand SO tidak lagi punya item "selesai otomatis dari Partial". Tidak ada permintaan tambahan.
-function decorateCountAuto(data){}
 
 /* ---------- Builder Partial / Grand SO ----------
    cats: Map(kategori -> Set(warna terpilih)). Set berisi pilihan eksplisit; null = belum dimuat (dianggap semua).
@@ -1473,7 +1501,6 @@ ACT['b-find-color']=async el=>{
 CHG['b-team-name']=el=>{const b=state.builder;const t=b&&b.teams[Number(el.dataset.idx)];if(!t)return;t.name=el.value;schedulePreview()};
 ACT['b-team-add']=async()=>{const b=state.builder;if(!b)return;b.teams.push({name:'POS '+(b.teams.length+1),scope:newScope()});await renderScope()};
 ACT['b-team-del']=async el=>{const b=state.builder;if(!b)return;b.teams.splice(Number(el.dataset.idx),1);b.openCats=new Set([...b.openCats].filter(k=>k.startsWith('main|')));await renderScope()};
-ACT['b-mode-set']=async()=>{};
 
 function schedulePreview(){const b=state.builder;if(!b)return;clearTimeout(b.timer);b.timer=setTimeout(updatePreview,250)}
 async function updatePreview(){
@@ -1588,25 +1615,25 @@ ACT['b-save']=async()=>{
    if(ptErr)toast('Jadwal tersimpan, tetapi kunci kolom gagal disimpan: '+ptErr+' Buka Edit pada jadwal ini untuk mengulang.',true);
    else toast(b.mode==='create'?`Jadwal disimpan: ${n(count)} item. Lihat folder ${labelStore(store)}.`:'Jadwal diperbarui.');
   }catch(refreshErr){
-   toast('Jadwal berhasil tersimpan, tetapi daftar gagal dimuat. Klik Refresh, jangan tekan Create ulang.',true);
+   if(!refreshErr?.stale)toast('Jadwal berhasil tersimpan, tetapi daftar gagal dimuat. Klik Refresh, jangan tekan Create ulang.',true);
   }
  }catch(ex){
-  if(statusEl?.isConnected)statusEl.textContent='Tidak dapat mengonfirmasi Create: '+ex.message+' Periksa daftar jadwal sebelum mencoba lagi.';
+  if(statusEl?.isConnected)statusEl.textContent=netDown(ex)?'Internet terputus, jadi belum pasti jadwal tersimpan. Periksa daftar jadwal sebelum mencoba lagi.':'Belum tersimpan: '+errText(ex);
   throw ex;
  }
 };
 
 /* ---------- SO Counting: 4 posisi, total, status TALLY/SELISIH (system tidak ditampilkan). v72: alasan selisih diisi di Validasi SPV ---------- */
 async function showCount(){
- const c=state.count;
+ const c=state.count,live=viewTicket();
  if(state.me.role==='store'){
-  const [t]=await Promise.all([countTarget(),refreshDashboard()]);
+  const [t]=await Promise.all([countTarget(),refreshDashboard()]);live();
   if(!t)return countStart(current());
   if(t.status==='SCHEDULED')return countStart(schedArg(t));
   return loadCount(t.id);
  }
  if(c.open){
-  const [t]=await Promise.all([countTarget(),refreshDashboard()]);
+  const [t]=await Promise.all([countTarget(),refreshDashboard()]);live();
   if(!t){c.open=false;return showCount()}
   if(t.status==='SCHEDULED')return countStart(schedArg(t));
   return loadCount(t.id);
@@ -1658,12 +1685,13 @@ ACT['start-so']=async()=>{
 ACT['count-back']=async()=>{state.count.open=false;state.count.search='';state.count.offset=0;await render()};
 ACT['count-open']=async el=>{state.store=el.dataset.store;state.count.cycle=el.dataset.cycle||null;state.count.open=true;state.count.offset=0;state.count.search='';state.count.filter='ALL';state.count.team='';state.page='count';await render()};
 async function showCountList(){
+ const live=viewTicket();
  leaveCountChannel();
  const c=state.count;
  const all=assignNo(await listSO({open:true}));
  c.rows=all.filter(r=>['SCHEDULED','COUNTING','RECOUNT'].includes(r.status));
  c.sel=new Set([...c.sel].filter(id=>c.rows.some(r=>r.id===id)));
- $('#content').innerHTML=`<div class="card">
+ live();$('#content').innerHTML=`<div class="card">
   ${typeTabsHTML('count',c.rows)}
   <div class="toolbar"><input id="cListSearch" class="input grow" placeholder="Cari SO Number / Store" value="${escapeHTML(c.listQ)}"/>${rstHTML('count')}</div>
   <div class="bulkbar"><button class="btn outline" data-act="c-all">Pilih Semua</button><button class="btn outline" data-act="c-none">Kosongkan</button>${canManage()?'<button class="btn danger" data-act="c-bulk-del">Hapus Dipilih</button>':''}<span class="muted small" id="cSelCount"></span></div>
@@ -1677,12 +1705,12 @@ function countActions(r){
  else{a.push(btn('Lanjut Counting','count-open','primary',{store:r.store_code,cycle:r.id}));if(canManage())a.push(btn('Hapus','sch-del','danger',{id:r.id}))}
  return a.join('');
 }
-function cntListRowHTML(r){const c=state.count;return `<tr><td><input type="checkbox" data-change="c-chk" value="${r.id}" ${c.sel.has(r.id)?'checked':''} ${canManage()?'':'disabled'}/></td><td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${countActions(r)}</td></tr>`}
+function cntListRowHTML(r){const c=state.count;return `<tr><td><input type="checkbox" data-change="c-chk" value="${r.id}" ${c.sel.has(r.id)?'checked':''} ${canManage()?'':'disabled'}/></td><td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(soDate(r))}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${countActions(r)}</td></tr>`}
 function drawCountRows(){
  const c=state.count;const q=(c.listQ||'').trim().toLowerCase();
  const rows=byTypeTab('count',c.rows).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
  const body=$('#cBody');if(!body)return;
- body.innerHTML=monthFolders('count',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO Number</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th>Status</th><th class="num">Item</th><th>Action</th></tr></thead><tbody>${g.map(cntListRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Tidak ada ${typeTabs().count==='GRAND'?'Grand':'Partial'} SO yang perlu dihitung.</div>`;
+ body.innerHTML=monthFolders('count',rows,r=>mfKeyDate(soDate(r)),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO Number</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th>Status</th><th class="num">Item</th><th>Action</th></tr></thead><tbody>${g.map(cntListRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Tidak ada ${typeTabs().count==='GRAND'?'Grand':'Partial'} SO yang perlu dihitung.</div>`;
  const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`;
 }
 CHG['c-chk']=el=>{const c=state.count;el.checked?c.sel.add(el.value):c.sel.delete(el.value);const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`};
@@ -1706,6 +1734,7 @@ function uploadPanelHTML(s){
   </div></details>`;
 }
 async function loadCount(cid){
+ const live=viewTicket();
  const s=current();
  const id=cid||state.count.cycle||s?.cycle_id;
  if(!id)return countStart(s);
@@ -1733,11 +1762,11 @@ async function loadCount(cid){
  const mine=locked?'':myPos();
  const posSel=locked?'':edit?`<select id="countPos" class="input pos-select ${mine?'on':''}" data-change="count-pos" title="Posisi yang diisi perangkat ini. Kolom lain hanya dibaca sehingga tidak menimpa angka perangkat lain."><option value="">Posisi saya: Semua</option>${POS.map(([k,l])=>`<option value="${k}" ${k===mine?'selected':''}>Posisi saya: ${l}</option>`).join('')}</select>`:'';
  const grand=data.so_type==='GRAND'||sch?.so_type==='GRAND';
- $('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit,data,marks)}<div class="card">
+ live();$('#content').innerHTML=`${back}${cycleSwitchHTML()}<div id="upSlot"></div><div id="g51Banner"></div>${ptPanelHTML(id,pt,edit,data,marks)}<div class="card">
   <div class="card-head"><div class="row"><h3>SO Berjalan</h3>${chip(data.status)}</div>${edit?`<div class="row"><span id="draftState" class="draft-state" role="status"></span>${g62State!==false?btn('◎ Cakupan & progres tim','gcov-open','outline',{id}):''}${data.status==='COUNTING'&&nb63State!==false?btn('＋ Barang baru','nb-open','outline',{id}):''}${btn('Submit Counting','count-submit','dark')}</div>`:''}</div>
   ${edit&&grand&&allTeamsDone([...teams.map(t=>'T:'+t),...kTeams.map(t=>'K:'+t.name)],marks)?notSubmittedHTML(''):''}
   ${edit&&grand&&g61State!==false?'<div class="note info small"><b>Isi yang ada barangnya saja.</b> Tidak perlu mengetik 0. Kolom yang kosong dihitung 0 saat Submit.</div>':''}
-  <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${btn('📷 Scan','scan-count','outline')}${rstHTML('count')}</div>
+  <div class="toolbar"><input id="countSearch" class="input grow" placeholder="Cari nama produk" value="${escapeHTML(q.search)}"/>${posSel}${teamSel}<select id="countFilter" class="input" data-change="count-filter-chg">${options}</select>${btn('Cari','count-find','outline')}${'BarcodeDetector' in window?btn('📷 Scan','scan-count','outline'):''}${rstHTML('count')}</div>
   <div class="tablewrap"><table id="countTable" class="count-table"><colgroup><col class="c-item"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-pos"/><col class="c-total"/><col class="c-status"/></colgroup><thead><tr><th class="item-head">Nama Item & Warna</th>${POS.map(([k,l])=>`<th class="num ${(locked?ptMine(k,pic):mine===k)?'pos-mine':''}">${l}${locked&&ptOwners(k).length?`<small class="pt-owner">🔒 ${escapeHTML(ptOwners(k).join(', '))}</small>`:''}</th>`).join('')}<th class="num">Total</th><th>Status</th></tr></thead><tbody>${data.items.length?data.items.map(x=>countRowHTML(x,edit)).join(''):'<tr><td colspan="7" class="empty">Tidak ada item</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?q.offset+1:0)}–${n(Math.min(q.offset+50,data.total_filtered))} dari ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','count-prev','outline')}${btn('Berikutnya →','count-next','outline')}</div></div>
   <div class="footerhint">Input tersimpan otomatis per kolom: hanya angka yang diketik di perangkat ini yang dikirim, jadi beberapa perangkat (POS) bisa menghitung bersamaan tanpa saling menimpa. ${locked?'Kolom terkunci sesuai pembagian tim/PIC di atas. Kolom tim lain hanya bisa dibaca.':mine?`Perangkat ini mengisi posisi <b>${escapeHTML(POS.find(([k])=>k===mine)[1])}</b>.`:'Pilih <b>Posisi saya</b> bila tiap perangkat menghitung satu posisi.'} Tekan Submit Counting untuk mengirim semua hasil ke validasi SPV. Alasan selisih diisi SPV saat validasi.</div>
@@ -1747,7 +1776,6 @@ async function loadCount(cid){
  if(edit){restoreCountDraft(data.cycle_id);paintDraft();setTimeout(()=>syncDrafts(),0)}
  renderPresence();
  if(grand)state.count.repeat={};else decorateCountRepeat(data); // v61: selisih berulang hanya untuk Partial SO
- decorateCountAuto(data);
 }
 function statusCell(status,reason){
  const warn=status==='SELISIH'&&!String(reason||'').trim();
@@ -2290,7 +2318,7 @@ ACT['calc-apply']=async el=>{
  const tr=live.closest('tr[data-sku]');
  if(tr){const t=POS.reduce((a,[k])=>a+Number(tr.querySelector(`[data-pos="${k}"]`).value||0),0);tr.querySelector('.total').textContent=n(t)}
  calc.expr='';calc.prev='';calc.eq=false;drawCalc();
- if(tr)await saveRowQ(tr);
+ if(tr)await CHG['count-row'](live); // sama dengan mengetik langsung, termasuk pesan saat internet putus
 };
 ACT['calc-close']=async()=>{calc=null;drawCalc()};
 const CALC_KEYMAP={'Enter':'=','=':'=','Backspace':'⌫','Delete':'AC','*':'×','x':'×','/':'÷','-':'−','+':'+',',':',','.':',','%':'%'};
@@ -2305,7 +2333,17 @@ document.addEventListener('keydown',e=>{
  e.preventDefault();calcPress(k);drawCalc();
 });
 
-/* ---------- Scanner barcode ---------- */
+/* ---------- Scanner barcode ----------
+   Inventory hanya menyimpan nama item, tidak menyimpan nomor barcode. Scan menemukan item bila isi barcode sama
+   dengan (bagian) nama item; bila tidak, daftar yang sedang dibuka dibiarkan dan alasannya dijelaskan. */
+async function scanFind(code){
+ const q=state.count,old={search:q.search,filter:q.filter,offset:q.offset};
+ const d=await rpc('count_page',{p_cycle:q.data.cycle_id,p_offset:0,p_limit:1,p_search:code,p_filter:'ALL'});
+ if(!d.total_filtered)return toast(`Barcode ${code} tidak cocok dengan nama item mana pun. Inventory belum menyimpan nomor barcode, jadi cari lewat nama item.`,true);
+ Object.assign(q,{search:code,filter:'ALL',offset:0});
+ try{await loadCount()}catch(ex){Object.assign(q,old);throw ex}
+ toast('Barcode: '+code);
+}
 let scanStream=null;
 function stopCountScanner(){if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null}document.getElementById('scanOverlay')?.remove()}
 async function openCountScanner(){
@@ -2319,7 +2357,7 @@ async function openCountScanner(){
   scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
   const v=document.getElementById('scanVideo');v.srcObject=scanStream;
   const det=new BarcodeDetector({formats:['ean_13','ean_8','code_128','code_39','upc_a','upc_e']});
-  const loop=async()=>{if(!scanStream||!document.getElementById('scanVideo'))return;try{const codes=await det.detect(v);if(codes.length){const code=codes[0].rawValue;stopCountScanner();state.count.search=code;state.count.filter='ALL';state.count.offset=0;await loadCount();toast('Barcode: '+code);return}}catch(e){}requestAnimationFrame(loop)};
+  const loop=async()=>{if(!scanStream||!document.getElementById('scanVideo'))return;try{const codes=await det.detect(v);if(codes.length){const code=codes[0].rawValue;stopCountScanner();await scanFind(code);return}}catch(e){}requestAnimationFrame(loop)};
   requestAnimationFrame(loop);
  }catch(e){stopCountScanner();toast('Kamera tidak dapat dibuka: '+e.message,true)}
 }
@@ -2368,13 +2406,14 @@ ACT['trace-make-all']=async()=>{const ids=(state.trace||[]).filter(x=>x.bisa_ba)
 
 /* ---------- Validasi SPV: sistem live, 4 posisi, status, alasan Store, qty & alasan SPV ---------- */
 async function showValidation(){
+ const live=viewTicket();
  const v=state.validation;
  if(v.open)return loadValidation();
  const all=assignNo(await listSO({open:true}));
  // Hanya SO yang menunggu validasi. SO APPROVED dipindah ke menu Export & Pembersihan.
  v.rows=all.filter(r=>r.status==='SUBMITTED');v.wait=all.filter(r=>['COUNTING','RECOUNT'].includes(r.status));
  v.acc={};
- $('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
+ live();$('#content').innerHTML=`<div class="steps"><span>Counting</span><i>→</i><span>Submit Store</span><i>→</i><span class="on">Validasi SPV</span><i>→</i><span>Approved</span></div>
  <div class="card">
   <div class="card-head"><div><h3>Validasi SPV</h3><p class="muted small">Review hasil counting Store, validasi selisih, lalu approve SO.</p></div><div class="row"><span class="chip blue"><i></i>${n(v.rows.length)} SO</span></div></div>
   ${typeTabsHTML('val',v.rows)}
@@ -2409,10 +2448,10 @@ async function valPage(v){
  }
  return rpc('validation_page',a);
 }
-CHG['val-sort']=async el=>{try{localStorage.setItem('tsiSO_valsort',el.value)}catch(e){}g73State=null;state.validation.offset=0;await loadValidation()};
+CHG['val-sort']=async el=>{await valSettled();try{localStorage.setItem('tsiSO_valsort',el.value)}catch(e){}g73State=null;state.validation.offset=0;await loadValidation()};
 CHG['vlist-sort']=el=>{try{localStorage.setItem('tsiSO_vlistsort',el.value)}catch(e){}drawValRows()};
 function valListSort(rows){
- const k=sortSaved('tsiSO_vlistsort',VLIST_SORT),d=r=>r.planned_date||'',by={LAMA:(a,b)=>d(a).localeCompare(d(b)),SELISIH:(a,b)=>(b.variance||0)-(a.variance||0),AKURASI:(a,b)=>(valAcc(a)??2)-(valAcc(b)??2),TOKO:(a,b)=>a.store_name.localeCompare(b.store_name)}[k];
+ const k=sortSaved('tsiSO_vlistsort',VLIST_SORT),d=soDate,by={LAMA:(a,b)=>d(a).localeCompare(d(b)),SELISIH:(a,b)=>(b.variance||0)-(a.variance||0),AKURASI:(a,b)=>(valAcc(a)??2)-(valAcc(b)??2),TOKO:(a,b)=>a.store_name.localeCompare(b.store_name)}[k];
  return by?[...rows].sort(by):rows;
 }
 function valFiltered(){const v=state.validation;const q=(v.listQ||'').trim().toLowerCase();return byTypeTab('val',v.rows).filter(r=>{if(q&&!(r.no+' '+r.store_name).toLowerCase().includes(q))return false;if(v.status!=='ALL'&&r.status!==v.status)return false;return true})}
@@ -2422,12 +2461,12 @@ function drawValRows(){
  const body=$('#vBody');if(!body)return;
  const q=(v.listQ||'').trim().toLowerCase(),wait=byTypeTab('val',v.wait||[]).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q));
  const w=$('#vWait');if(w)w.innerHTML=wait.length?`<details class="note info small v-wait"><summary><b>${n(wait.length)} ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO belum di-Submit toko</b>, jadi belum bisa divalidasi</summary>${wait.slice(0,30).map(r=>`<div><b>${escapeHTML(r.store_name)}</b> · <span class="mono">${escapeHTML(r.no)}</span> · ${CYC_LAB[r.status]}</div>`).join('')}${wait.length>30?`<div>dan ${n(wait.length-30)} SO lain</div>`:''}</details>`:'';
- const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><small class="acc-sub">${subSkuT(r.tally||0,(r.tally||0)+(r.variance||0))}</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}${accSHTML(r.id,v.acc?.[r.id],1)}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
- body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(r.planned_date),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
+ const valRowHTML=r=>`<tr><td><input type="checkbox" data-change="val-chk" value="${r.id}" ${v.sel.has(r.id)?'checked':''}/></td><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</small></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(soDate(r))}</td><td>${escapeHTML(r.pic||'-')}</td><td>${chip(r.status)}</td><td class="num">${n(r.scope_count)}</td><td class="num"><b>${PA(valAcc(r))}</b><small class="acc-sub">${subSkuT(r.tally||0,(r.tally||0)+(r.variance||0))}</small></td><td class="num">${accQHTML(r.id,v.acc?.[r.id])}${accSHTML(r.id,v.acc?.[r.id],1)}</td><td>${btn('Validasi','val-open','primary',{id:r.id,store:r.store_code})}</td></tr>`;
+ body.innerHTML=monthFolders('val',rows,r=>mfKeyDate(soDate(r)),g=>`<div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num">Item</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th>Action</th></tr></thead><tbody>${g.map(valRowHTML).join('')}</tbody></table></div>`,g=>`${n(g.length)} SO`)||`<div class="empty">Belum ada ${typeTabs().val==='GRAND'?'Grand':'Partial'} SO yang menunggu validasi.</div>`;
 }
 CHG['v-status']=el=>{state.validation.status=el.value;drawValRows()};
 ACT['val-open']=async el=>{if(!canManage())return openSummary(el.dataset.id,state.page);state.page='validation';const v=state.validation;v.cycle=el.dataset.id;v.accQ=null;v.reasonText='';v.open=true;v.offset=0;v.search='';v.filter='VARIANCE';state.store=el.dataset.store||state.store;await render()};
-ACT['val-back']=async()=>{state.validation.open=false;state.validation.data=null;await render()};
+ACT['val-back']=async()=>{await valSettled();state.validation.open=false;state.validation.data=null;await render()};
 // Export CSV draft dari Validasi: SO yang masih SUBMITTED (belum approved). Tidak menandai SO sebagai sudah diexport.
 const valSelItems=()=>{const v=state.validation;const items=v.rows.filter(r=>v.sel.has(r.id)&&r.status==='SUBMITTED').map(exportItem);if(!items.length)throw Error('Pilih minimal satu SO yang sedang validasi.');return items};
 function updateValSelCount(){const l=$('#valSelCount');if(l)l.textContent=`${n((state.validation.sel||new Set()).size)} dipilih`}
@@ -2444,6 +2483,7 @@ function reasonAllHTML(sum,v){
   <div class="row small"><label><input type="checkbox" id="reasonReplace" ${none?'':'checked'}/> Ganti juga alasan yang sudah ada</label><label id="reasonRepeatWrap" class="hidden"><input type="checkbox" id="reasonRepeat" checked/> Isi juga Catatan Selisih Berulang yang kosong</label>${q?`<span class="muted">Hanya untuk item${q}.</span>`:''}</div></section>`;
 }
 ACT['val-reason-all']=async()=>{
+ await valSettled(true);
  const v=state.validation,note=$('#reasonAll').value.trim(),replace=$('#reasonReplace').checked,wrap=$('#reasonRepeatWrap'),repeat=!!wrap&&!wrap.classList.contains('hidden')&&$('#reasonRepeat').checked;
  v.reasonText=note;
  if(note.length<5)throw Error('Alasan minimal 5 karakter.');
@@ -2454,10 +2494,40 @@ ACT['val-reason-all']=async()=>{
  v.reasonText='';toast(out.item||out.catatan_berulang?`Alasan diisi ke ${n(out.item)} item${out.catatan_berulang?`, catatan berulang ${n(out.catatan_berulang)} item`:''}.`:'Tidak ada item yang perlu diisi.');
  await loadValidation();
 };
+// v83: selama ada kolom yang sedang diketik atau disimpan, tabel tidak digambar ulang. Yang diperbarui hanya angka
+// ringkasan, Total, Status, dan kolom yang tidak sedang diedit, sehingga ketikan dan posisi kursor tidak hilang.
+let valQueue=Promise.resolve(),valPending=0;
+const valTyping=()=>valPending>0||!!document.activeElement?.matches?.('#valTable input,#valTable textarea');
+function valPatch(html){
+ const box=document.createElement('template');box.innerHTML=html;
+ for(const q of ['.mini-row','#valTop','.seg','.pager']){const a=$('#content '+q),b=box.content.querySelector(q);if(a&&b)a.replaceWith(b)}
+ const fresh=new Map([...box.content.querySelectorAll('#valTable tr[data-sku]')].map(t=>[t.dataset.sku,t]));
+ $$('#valTable tr[data-sku]').forEach(tr=>{
+  const nw=fresh.get(tr.dataset.sku),stCell=tr.querySelector('.st-cell'),total=stCell.previousElementSibling;
+  if(!nw){ // sudah tidak masuk filter (mis. menjadi TALLY): hitung dari isi barisnya sendiri
+   const num=f=>Number(tr.querySelector(`[data-f="${f}"]`)?.defaultValue||0),t=POS.reduce((a,[k])=>a+num(k),0),d=t-num('system');
+   total.innerHTML=`<b>${n(t)}</b>`;
+   stCell.innerHTML=`<div class="st-line">${statusCell(d?'SELISIH':'TALLY',tr.querySelector('.reason-in').defaultValue)}<span class="delta num ${d<0?'neg':d>0?'pos':''}">${signed(d)}</span></div>`;
+   return;
+  }
+  total.innerHTML=nw.querySelector('.st-cell').previousElementSibling.innerHTML;stCell.innerHTML=nw.querySelector('.st-cell').innerHTML;
+  tr.querySelectorAll('[data-f]').forEach(x=>{
+   const y=nw.querySelector(`[data-f="${x.dataset.f}"]`);
+   if(y&&x!==document.activeElement&&x.value===x.defaultValue){x.defaultValue=y.defaultValue;x.value=y.defaultValue}
+  });
+ });
+}
+// Tombol di Validasi menunggu semua isian terkirim. Approve ditahan bila ada isian yang gagal tersimpan.
+async function valSettled(strict){
+ await valQueue;
+ if(strict&&$$('#valTable [data-f]').some(x=>x.value!==x.defaultValue))throw Error('Ada isian yang belum tersimpan. Perbaiki isian itu dulu, lalu ulangi.');
+}
 async function loadValidation(){
  if(!canManage())throw Error('Validasi hanya untuk SPV/Admin.');
  const v=state.validation;
- const data=await valPage(v);v.data=data;const keep=valKeep(v);
+ const live=viewTicket();
+ const data=await valPage(v);live();
+ const before=v.viewKey,was=v.data?.status;v.data=data;const keep=valKeep(v);
  // v50: SO yang detailnya sudah dipindah ke Drive tidak punya baris item lagi -> tampilkan ringkasan + link Drive
  if(data.archived){v.open=false;state.sum={cycle:v.cycle,from:'validation'};state.page='summary';$('#topTitle').textContent=PAGE.summary[0];$('#topSubtitle').textContent=PAGE.summary[1];return showSummary()}
  const st=data.status,sum=data.summary||{};
@@ -2478,11 +2548,11 @@ async function loadValidation(){
    <td class="num"><b>${x.total==null?'—':n(x.total)}</b></td>
    <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
    <td><textarea class="input reason-in" rows="${Math.min(3,Math.ceil(reason.length/28)||1)}" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" title="${escapeHTML(reason)}" ${editable?'':'disabled'}>${escapeHTML(reason)}</textarea></td></tr>`};
- $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
+ const html=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(tally,complete)}</span>`)}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),accSHTML(v.cycle,v.accQ?.[v.cycle]))}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div>
- ${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
+ <div id="valTop">${(sum.blocking_skus||0)>0?`<div class="note warning">${n(sum.blocking_skus)} item belum lengkap atau selisih belum beralasan. Approve diblokir sampai diperbaiki.</div>`:''}
  ${editable&&variance>0?reasonAllHTML(sum,v):''}
- ${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
+ </div>${noBA?`<div class="note info">SO ini 100% akurasi tanpa selisih, jadi tidak perlu Berita Acara maupun adjustment. SO dianggap selesai.</div>`:''}
  <div id="valRepeatBanner"></div>
  <div class="card">
   <div class="card-head"><div class="row"><h3>Detail Validasi</h3>${noBA?chip('APPROVED','Selesai · tanpa BA'):chip(st)}</div>
@@ -2497,30 +2567,47 @@ async function loadValidation(){
   <div class="pager"><span class="small muted">${n(data.total_filtered?v.offset+1:0)}–${n(Math.min(v.offset+50,data.total_filtered))} / ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','val-prev','outline')}${btn('Berikutnya →','val-next','outline')}</div></div>
   <div class="footerhint">Jika hitungan fisik tim Store salah, pilih <b>Recount ke Store</b> agar tim Store menghitung ulang seluruh item dalam SO ini. Jika hanya koreksi validasi SPV, edit System, posisi, atau Alasan di tabel lalu Approve ulang. Semua tindakan dicatat di audit.</div>
  </div>`;
-keep();
+ if(v.viewKey===before&&was===st&&valTyping())valPatch(html);
+ else{$('#content').innerHTML=html;keep()}
 renderPresence();
 decorateValRepeat(data);
 if(!v.accQ||!(v.cycle in v.accQ))accFill([v.cycle],v.accQ={});
 }
-ACT['val-clear']=async()=>{const v=state.validation;v.search='';v.filter='VARIANCE';v.offset=0;await loadValidation()};
 // Enter pada kolom Alasan = simpan, bukan baris baru.
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.target.matches?.('#valTable .reason-in')){e.preventDefault();e.target.blur()}});
-CHG['val-field']=async el=>{
- const tr=el.closest('tr[data-sku]');const v=state.validation;if(!tr||!v.data)return;
- // Kolom yang dikosongkan dianggap 0.
- const val=f=>{const q=tr.querySelector(`[data-f="${f}"]`)?.value??'';if(q!==''&&!/^\d+$/.test(q))throw Error('Qty harus bilangan bulat >=0.');return q===''?0:Number(q)};
- const sys=val('system');
- const note=tr.querySelector('.reason-in').value.replace(/\s*\n\s*/g,' ').trim();
- tr.classList.add('row-saving');
- try{await rpc('validate_edit',{p_cycle:v.data.cycle_id,p_sku:tr.dataset.sku,p_system:sys,p_display:val('display'),p_reject:val('reject'),p_rak_utama:val('rak_utama'),p_rak_cadangan:val('rak_cadangan'),p_note:note});toast('Data item tersimpan');v.accQ=null;await loadValidation()}
- finally{tr.classList.remove('row-saving')}
+CHG['val-field']=el=>{
+ const tr=el.closest('tr[data-sku]'),v=state.validation,cid=v.data?.cycle_id;if(!tr||!cid)return;
+ const save=async()=>{
+  // Kolom lain di baris ini yang masih diketik belum dikirim; ia menyusul saat selesai diketik.
+  const at=f=>tr.querySelector(`[data-f="${f}"]`),get=f=>{const x=at(f);return x===document.activeElement&&x!==el?x.defaultValue:x.value};
+  const qty={},raw={};
+  // Kolom yang dikosongkan dianggap 0.
+  for(const f of ['system',...POS.map(([k])=>k)]){
+   const q=raw[f]=get(f);
+   if(at(f).validity.badInput||(q!==''&&!/^\d+$/.test(q)))throw Error('Qty harus bilangan bulat >=0.');
+   qty[f]=q===''?0:Number(q);
+  }
+  raw.reason=get('reason');const note=raw.reason.replace(/\s*\n\s*/g,' ').trim();
+  tr.classList.add('row-saving');
+  try{
+   await rpc('validate_edit',{p_cycle:cid,p_sku:tr.dataset.sku,p_system:qty.system,p_display:qty.display,p_reject:qty.reject,p_rak_utama:qty.rak_utama,p_rak_cadangan:qty.rak_cadangan,p_note:note});
+   for(const f in raw){const x=at(f),same=x.value===raw[f];x.defaultValue=raw[f];if(same&&x!==document.activeElement)x.value=raw[f]}
+   v.accQ=null;toast('Data item tersimpan');
+  }finally{tr.classList.remove('row-saving')}
+ };
+ valPending++;
+ const job=valQueue.then(save).finally(()=>{valPending--});
+ valQueue=job.catch(()=>{});
+ // Ringkasan dimuat sekali setelah semua isian beruntun selesai terkirim.
+ return job.then(async()=>{if(!valPending&&state.page==='validation'&&v.open&&v.data?.cycle_id===cid)await loadValidation()});
 };
-ACT['val-filter']=async el=>{const v=state.validation;v.filter=el.dataset.v;v.offset=0;await loadValidation()};
-ACT['val-find']=async()=>{const v=state.validation;v.search=$('#valSearch').value.trim();v.offset=0;await loadValidation()};
-ACT['val-prev']=async()=>{const v=state.validation;v.offset=Math.max(0,v.offset-50);await loadValidation()};
-ACT['val-next']=async()=>{const v=state.validation;if(!v.data||v.offset+50>=v.data.total_filtered)return;v.offset+=50;await loadValidation()};
-ACT['val-approve']=async()=>{const v=state.validation;await repeatApproveGuard(v.data.cycle_id);if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});v.accQ=null;toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
+ACT['val-filter']=async el=>{await valSettled();const v=state.validation;v.filter=el.dataset.v;v.offset=0;await loadValidation()};
+ACT['val-find']=async()=>{await valSettled();const v=state.validation;v.search=$('#valSearch').value.trim();v.offset=0;await loadValidation()};
+ACT['val-prev']=async()=>{await valSettled();const v=state.validation;v.offset=Math.max(0,v.offset-50);await loadValidation()};
+ACT['val-next']=async()=>{await valSettled();const v=state.validation;if(!v.data||v.offset+50>=v.data.total_filtered)return;v.offset+=50;await loadValidation()};
+ACT['val-approve']=async()=>{const v=state.validation;await valSettled(true);await repeatApproveGuard(v.data.cycle_id);if(!confirm('Approve SO? Setelah disetujui, hasil akan dikunci.'))return;await rpc('approve',{p_cycle:v.data.cycle_id});v.accQ=null;toast('SO berhasil APPROVED');await refreshDashboard();await loadValidation()};
 ACT['val-recount']=async()=>{
+ await valSettled();
  const v=state.validation;
  if(v.data?.status!=='SUBMITTED')throw Error('Recount hanya dapat dilakukan pada SO yang sedang divalidasi.');
  const reason=prompt('Alasan kesalahan hitung Store (minimal 10 karakter):');
@@ -2651,14 +2738,15 @@ CHG['repeat-note']=async el=>{
 
 // Menu laporan Selisih Berulang
 async function showRepeat(){
+ const live=viewTicket();
  const r=state.repeat;
  if(state.me.role==='store')r.store=state.me.store_code;
  else if(r.store&&!state.stores.some(x=>x.code===r.store))r.store='';
  const d=await repeatRpc('repeat_report',{p_store:r.store||null,p_search:r.search,p_min:Number(r.min)||2,p_offset:r.offset,p_limit:50});
- if(!d){$('#content').innerHTML=`<div class="card"><div class="note warning">Fitur Selisih Berulang belum aktif. Jalankan SQL <b>202612090049_selisih_berulang.sql</b> di Supabase SQL Editor, lalu Refresh.</div></div>`;return}
+ if(!d){live();$('#content').innerHTML=`<div class="card"><div class="note warning">Fitur Selisih Berulang belum aktif. Jalankan SQL <b>202612090049_selisih_berulang.sql</b> di Supabase SQL Editor, lalu Refresh.</div></div>`;return}
  r.data=d;const sm=d.summary||{},rows=d.items||[];const showVal=state.me.role!=='store';
  const key=x=>x.store_code+'|'+x.sku;
- $('#content').innerHTML=`<div class="card track-filter-card">
+ live();$('#content').innerHTML=`<div class="card track-filter-card">
   <div class="card-head"><div><h3>Item Selisih Berulang</h3><p class="muted small">Item yang selisih di lebih dari satu SO APPROVED. Riwayat tetap tersimpan walau detail SO sudah dibersihkan (sejak SQL 049).</p></div>${btn('⤓ Export CSV Riwayat','repeat-csv','dark')}</div>
   <div class="track-filter-grid">
    <label>Toko${state.me.role==='store'?`<div class="track-readonly">${escapeHTML(labelStore(r.store))}</div>`:`<select id="repStore" class="input select">${storeOptions(r.store,true)}</select>`}</label>
@@ -2716,12 +2804,15 @@ async function exportCombined(items,opts={}){
  if(!opts.draft)await rpc('mark_exported',{p_cycles:items.map(i=>i.id)});
  return lines.length;
 }
-const exportItem=r=>({id:r.id,no:r.no,store:r.store_name,date:r.planned_date||'',type:r.so_type});
+// v83: SO yang dimulai tanpa jadwal tidak punya tanggal rencana; dipakai tanggal mulainya.
+const soDate=r=>r.planned_date||(r.started_at||'').slice(0,10);
+const exportItem=r=>({id:r.id,no:r.no,store:r.store_name,date:soDate(r),type:r.so_type});
 async function showExport(){
+ const live=viewTicket();
  const x=state.exp;
  const [from,to]=rangeBounds(x.range);
  const [raw,stats,links]=await Promise.all([listSO({store:x.store,from,to}),rpc('db_stats'),driveLinks(x.store||null,from,to)]);
- const inR=r=>(!from||(r.planned_date||'')>=from)&&(!to||(r.planned_date||'')<=to);
+ const inR=r=>(!from||soDate(r)>=from)&&(!to||soDate(r)<=to);
  const rows=assignNo(raw).filter(r=>r.status==='APPROVED'&&inR(r));
  x.rows=rows;
  x.sel=new Set([...x.sel].filter(id=>rows.some(r=>r.id===id&&!r.archived)));
@@ -2729,17 +2820,17 @@ async function showExport(){
  // Folder per bulan (berdasarkan tanggal SO), terbaru di atas. Status folder diingat di state.exp.months.
  const mLabel=k=>{if(k==='0000-00')return 'Tanpa tanggal';const [y,m]=k.split('-');return new Date(+y,+m-1,1).toLocaleDateString('id-ID',{month:'long',year:'numeric'})};
  const months=new Map();
- for(const r of rows){const k=(r.planned_date||'').slice(0,7)||'0000-00';if(!months.has(k))months.set(k,[]);months.get(k).push(r)}
+ for(const r of rows){const k=soDate(r).slice(0,7)||'0000-00';if(!months.has(k))months.set(k,[]);months.get(k).push(r)}
  const expRowHTML=r=>`<tr>
     <td>${r.archived?'':`<input type="checkbox" data-change="exp-chk" value="${r.id}" ${x.sel.has(r.id)?'checked':''}/>`}</td>
-    <td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(r.planned_date)}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td>
+    <td><b class="mono">${escapeHTML(r.no)}</b></td><td>${escapeHTML(r.store_name)}</td><td>${fmtDate(soDate(r))}</td><td>${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}</td>
     <td class="num">${n(r.scope_count)}</td><td class="num">${n(r.tally)}</td><td class="num">${n(r.variance)}</td>
     <td>${r.archived?chip('APPROVED','Dibersihkan'):chip('APPROVED')}${driveBadge(links[r.id],r)}</td>
     <td class="actions">${isAdmin()?btn('Hapus Permanen','so-hard-del','danger',{id:r.id}):''}${btn('Ringkasan','so-sum','outline sm',{id:r.id,from:'export'})}${r.archived?'':canManage()?btn('Bersihkan','exp-archive','danger',{id:r.id}):''}</td></tr>`;
  const mFolders=[...months.keys()].sort().reverse().map(k=>{const g=months.get(k);const left=g.filter(r=>!r.archived).length;const isOpen=(x.months||{})[k]!==false;
    return `<details class="card store-folder month-folder" data-mkey="${k}"${isOpen?' open':''}><summary><span class="sf-name">${mLabel(k)}</span><span class="sf-meta">${n(g.length)} SO · ${n(left)} belum dibersihkan</span></summary>
    <div class="tablewrap"><table><thead><tr><th></th><th>SO</th><th>Store</th><th>Tanggal</th><th>Tipe</th><th class="num">Item</th><th class="num">Tally</th><th class="num">Selisih</th><th>Status</th><th>Action</th></tr></thead><tbody>${g.map(expRowHTML).join('')}</tbody></table></div></details>`}).join('');
- $('#content').innerHTML=`<div class="db-grid">
+ live();$('#content').innerHTML=`<div class="db-grid">
    <div class="db-tile"><small>Baris detail item aktif</small><b>${n(stats.active_lines)}</b><span>Sumber beban database</span></div>
    <div class="db-tile"><small>SO terbuka (belum diarsipkan)</small><b>${n(stats.open_cycles)}</b><span>Termasuk yang masih berjalan</span></div>
    <div class="db-tile"><small>SO sudah dibersihkan</small><b>${n(stats.archived_cycles)}</b><span>Ringkasan tetap tampil di Dashboard</span></div>
@@ -2764,7 +2855,6 @@ CHG['exp-chk']=el=>{const x=state.exp;el.checked?x.sel.add(el.value):x.sel.delet
 ACT['exp-all']=async()=>{const x=state.exp;x.sel=new Set(x.rows.filter(r=>!r.archived).map(r=>r.id));await showExport()};
 ACT['exp-none']=async()=>{state.exp.sel=new Set();await showExport()};
 const selectedItems=()=>{const x=state.exp;const items=x.rows.filter(r=>x.sel.has(r.id)&&!r.archived).map(exportItem);if(!items.length)throw Error('Pilih minimal satu SO APPROVED yang belum dibersihkan.');return items};
-ACT['exp-csv']=async el=>{const r=state.exp.rows.find(x=>x.id===el.dataset.id);const k=await exportCombined([exportItem(r)]);toast(`CSV diunduh: ${n(k)} item. Simpan ke Drive sebelum dibersihkan.`)};
 ACT['exp-bulk-csv']=async()=>{const k=await exportCombined(selectedItems());toast(`CSV gabungan diunduh: ${n(k)} baris.`)};
 ACT['exp-bulk-clean']=async()=>{
  const items=selectedItems();
@@ -2782,8 +2872,9 @@ ACT['exp-archive']=async el=>{
 
 /* ---------- Upload Inventory (tanpa kunci: system SO aktif ikut diperbarui) ---------- */
 async function showUpload(){
+ const live=viewTicket();
  const s=current();
- $('#content').innerHTML=`<div class="card">
+ live();$('#content').innerHTML=`<div class="card">
   <div class="card-head"><div><h3>Upload Inventory</h3><p class="muted small">File CSV mengganti inventory aktif toko. Inventory tidak dikunci: system qty SO yang sedang berjalan (COUNTING/RECOUNT) ikut diperbarui. SO yang sudah SUBMITTED dikunci.</p></div>
    ${canManage()?`<select class="input select" data-change="up-store">${storeOptions(state.store,false)}</select>`:`<span class="chip blue"><i></i>${escapeHTML(labelStore(state.store))}</span>`}</div>
   <div class="note warning">Cost/HPP harus berasal dari sumber resmi agar Akurasi Nilai valid.</div>
@@ -2865,6 +2956,7 @@ async function loadUploadHistory(){
 
 /* ---------- Manajemen Akses (Admin) ---------- */
 async function showAdmin(){
+ const live=viewTicket();
  if(!isAdmin())throw Error('Akses Admin saja.');
  const [registered,pending,mapping,storeList,apprList]=await Promise.all([rpc('users_list'),rpc('pending_users'),rpc('spv_mapping'),
   rpc('store_admin_list').catch(ex=>{if(rpcMissing(ex,'store_admin_list'))return null;throw ex}),g53Rpc('grand_approvers',{}).catch(()=>null),g54Rpc('access_issues',{}).catch(()=>null)]);
@@ -2872,7 +2964,7 @@ async function showAdmin(){
  const users=registered||[],unknown=pending||[],map=g54GroupMapping(mapping||[]);
  const spvs=users.filter(x=>x.role==='spv'&&x.active!==false);
  state.g54={users,spvs,storeList:storeList||null};
- $('#content').innerHTML=`<div class="card"><div class="card-head"><h3>0. Password Saya</h3><span class="muted small">${escapeHTML(state.me.email)}</span></div><p class="small muted">Ganti password akun Admin yang sedang login. Password baru berlaku untuk login berikutnya.</p><div><button class="btn primary" data-act="pass-open">Ganti password saya</button></div></div>
+ live();$('#content').innerHTML=`<div class="card"><div class="card-head"><h3>0. Password Saya</h3><span class="muted small">${escapeHTML(state.me.email)}</span></div><p class="small muted">Ganti password akun Admin yang sedang login. Password baru berlaku untuk login berikutnya.</p><div><button class="btn primary" data-act="pass-open">Ganti password saya</button></div></div>
   ${g54IssuesHTML()}
   <div class="card">
    <div class="card-head"><h3>1. Aktivasi Akun Baru</h3><span class="muted small">${n(unknown.length)} akun menunggu</span></div>
@@ -3184,7 +3276,7 @@ async function liveFindRun(){
  if(form){$('#'+form)?.requestSubmit();return}
  const q=el.value.trim();if(q===finder.done)return;
  finder.busy=true;finder.done=q;
- try{await ACT[LIVE_FIND[el.id]]()}catch(ex){toast(ex.message,true)}finally{finder.busy=false}
+ try{await ACT[LIVE_FIND[el.id]]()}catch(ex){showErr(ex)}finally{finder.busy=false}
  if(finder.el?.isConnected&&finder.el.value.trim()!==finder.done)findLater(150);
 }
 document.addEventListener('focusin',e=>{const t=e.target;if(t===finder.el||!(LIVE_FIND[t.id]||LIVE_FORM[t.id]))return;clearTimeout(finder.timer);finder.el=t;finder.done=t.value.trim()});
@@ -3261,6 +3353,7 @@ async function showCoverage(){
  if(!c.store){$('#content').innerHTML='<div class="card empty">Akun ini belum punya toko. Minta Admin mengatur SPV Mapping di Manajemen Akses.</div>';return}
  if(c.tab!=='ITEM')return showGrandCov();
  c.sel=c.sel||new Set();c.selectMode=c.selectMode||'MANUAL';
+ const live=viewTicket();
  const d=await rpc('sku_coverage',{p_store:c.store,p_filter:c.filter,p_search:c.search,p_offset:c.offset,p_limit:50});
  if(Number(d.version)!==48)throw Error('Jalankan SQL 046 (v48): hanya item dengan rasio terendah toko yang bisa dijadwalkan.');
  c.data=d;
@@ -3274,8 +3367,8 @@ async function showCoverage(){
    <input id="covSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(c.search)}"/>
    ${btn('Cari','cov-find','outline')}${rstHTML('cov')}${canSkipStore()&&total?btn('Barang tidak ada? Lewati','cov-skip-open','primary'):''}
   </div></div>`;
- if(!total){$('#content').innerHTML=head+await covEmptyHTML();return}
- $('#content').innerHTML=`${head}
+ if(!total){const empty=await covEmptyHTML();live();$('#content').innerHTML=head+empty;return}
+ live();$('#content').innerHTML=`${head}
  <div class="card">
   <div class="cov-progress"><div><b>${pct}% cakupan selesai</b><span class="muted small">${n(s2.selesai_cakupan)} dari ${n(total)} item · putaran ${n(s2.putaran_aktif??1)}x</span></div><div class="bar"><span style="width:${pct}%"></span></div></div>
   <div class="cov-tiles">${tile('ALL','')}${tile('BELUM','a')}${tile('SUDAH','g')}${tile('DILEWATI','o')}${tile('DIPILIH','b')}</div>
@@ -3742,6 +3835,7 @@ function covSkipUiUpdate(){
  if(page)page.checked=!!(c.skipData?.items?.length && c.skipData.items.every(x=>c.skipSelected.has(x.item_key)));
 }
 async function showSkipWizard(){
+ const live=viewTicket();
  const c=state.cov;
  if(!canSkipStore())throw Error('Fitur Lewati hanya untuk Admin atau akun Store.');
  if(state.me.role==='store')c.store=state.me.store_code;
@@ -3751,7 +3845,7 @@ async function showSkipWizard(){
  c.skipData=d;
  const opt=SKIP_REASONS.map(([code,label])=>`<option value="${code}" ${c.skipReason===code?'selected':''}>${label}</option>`).join('');
  const selCount=c.skipSelected.size;
- $('#content').innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><h2 style="margin:0 0 5px">Lewati Barang Tidak Ada</h2><p class="small muted" style="margin:0">${escapeHTML(labelStore(c.store))} · Selesaikan cakupan tanpa mengisi hitungan fisik</p></div>${btn('Kembali ke Cakupan Item','cov-skip-back','outline')}</div>
+ live();$('#content').innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:12px"><div><h2 style="margin:0 0 5px">Lewati Barang Tidak Ada</h2><p class="small muted" style="margin:0">${escapeHTML(labelStore(c.store))} · Selesaikan cakupan tanpa mengisi hitungan fisik</p></div>${btn('Kembali ke Cakupan Item','cov-skip-back','outline')}</div>
  <div class="card cov-skip-wizard">
   <div class="cov-skip-steps"><div><b>1</b> Cari dan centang item tidak ada</div><div><b>2</b> Pilih alasan</div><div><b>3</b> Konfirmasi Lewati</div></div>
   <div class="note info">Hanya menampilkan item dengan <b>stok sistem 0</b>, memenuhi syarat cakupan, dan <b>tidak masuk SO aktif</b>. Lewati tidak mengubah stok, hasil Counting, akurasi, atau BA. Pilihan ditandai dalam riwayat aktivitas.</div>
@@ -4139,6 +4233,7 @@ const baFiltered=b=>(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&
 const baCanMgr=x=>x.approver?x.approver===state.me.id:state.me.role==='admin';
 const fmtDT=t=>t?new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Makassar'})+' WITA':'—';
 async function showBA(){
+ const live=viewTicket();
  const b=baState();
  if(b.open)return loadBADetail();
  const [all,meta]=await Promise.all([rpc('ba_list',{p_store:null,p_status:'ALL',p_limit:500}),g53Rpc('ba_meta',{}).catch(()=>null)]);
@@ -4166,7 +4261,7 @@ async function showBA(){
  const tabRows=(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store));
  const allOn=rows.length>0&&rows.every(x=>b.sel.has(x.id));
  const act=(lbl,k,c,kind)=>`<button class="btn ${kind}" data-act="ba-run" data-do="${k}" ${c?'':'disabled'}>${lbl} (${n(c)})</button>`;
- $('#content').innerHTML=`<div class="card">
+ live();$('#content').innerHTML=`<div class="card">
   <div class="card-head"><div><h3>Berita Acara SO</h3><p class="muted small">SPV menandatangani dahulu, lalu Manager menyetujui. Unduh untuk Drive dan export CSV untuk Moka. BA tidak perlu dibersihkan agar SO bisa dibersihkan: detail SO sudah dibersihkan otomatis setelah backup Drive.</p></div><span class="chip blue"><i></i>${n(all.length)} BA aktif</span></div>
   ${b.hasMeta?typeTabsHTML('ba',tabRows):''}
   <div class="ba-tabs">${BA_LABEL.map(([k,l])=>`<button class="tab ${b.status===k?'on':''}" data-act="ba-filter" data-k="${k}">${l} <b>${n(all.filter(x=>BA_MATCH[k](x)&&(b.store==='ALL'||x.store_code===b.store)&&(!b.hasMeta||soTypeOf(x)===typeTabs().ba)).length)}</b></button>`).join('')}</div>
@@ -4244,6 +4339,7 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false){
  </article>`;
 }
 async function loadBADetail(){
+ const live=viewTicket();
  const b=baState();
  const row=(b.all||[]).find(x=>x.id===b.open);
  // v53: BA Grand dibuka lewat ba_get_grand (seluruh item + approver; bisa dibuka approver yang ditugaskan)
@@ -4264,7 +4360,7 @@ async function loadBADetail(){
  const canRevalidate=!hiddenRow&&active&&!review.cycle_exported&&!review.cycle_archived&&!h.mgr_at&&!h.adj_at&&!h.exported_at&&(role==='spv'||role==='admin');
  const history=review.history||[];
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
- $('#content').innerHTML=`<div class="crumb no-print"><button class="btn ghost" data-act="ba-back">← Daftar BA</button></div>
+ live();$('#content').innerHTML=`<div class="crumb no-print"><button class="btn ghost" data-act="ba-back">← Daftar BA</button></div>
  <div class="card ba-actions no-print">
   <div class="row"><b class="mono">${escapeHTML(h.ba_no)}</b>${pending?chip('RECOUNT','Sedang Revalidasi'):h.adj_at?chip('TALLY','Sudah di-adjust'):chip('SUBMITTED',h.mgr_at?'Siap di-adjust':(h.spv_at?'Menunggu Manager':'Menunggu SPV'))}</div>
   <div class="row">${pending?btn('Buka Validasi SPV','ba-to-validation','primary',{id:h.id}):''}${canRevalidate?btn('Revalidasi SO','ba-revalidate','danger',{id:h.id}):''}${canSpv?btn('Tanda tangan SPV','ba-sign','primary',{id:h.id,level:'SPV'}):''}${canMgr?btn('Setujui Manager','ba-sign','dark',{id:h.id,level:'MGR'}):''}${h.mgr_at&&!hiddenRow?btn('Export CSV Adjust','ba-adj-csv','dark'):''}${active&&!hiddenRow?btn('Unduh HTML','ba-download','ghost')+btn('Cetak / PDF','ba-print','ghost'):''}</div>
@@ -4662,6 +4758,7 @@ function openSummary(id,from){state.sum={cycle:id,from:from&&from!=='summary'?fr
 ACT['so-sum']=el=>openSummary(el.dataset.id,el.dataset.from||state.page);
 ACT['sum-back']=async()=>{const f=state.sum?.from;state.page=f&&PAGE[f]&&f!=='summary'?f:'schedule';await render()};
 async function showSummary(){
+ const live=viewTicket();
  const id=state.sum?.cycle;if(!id){state.page='schedule';return showSchedule()}
  let d;
  try{d=await rpc('cycle_summary',{p_cycle:id})}
@@ -4675,7 +4772,7 @@ async function showSummary(){
      ${d.archived?'<div class="note info">Detail sudah dibersihkan dari tabel aktif agar aplikasi tetap ringan. Angka di atas adalah ringkasan yang disimpan permanen; file lengkap ada di Drive.</div>':'<div class="note info">File Drive sudah terverifikasi. Detail dibersihkan otomatis pada jadwal berikutnya (tiap 1 jam), atau 3 hari setelah dikembalikan Admin.</div>'}</div>`
   :d.archived?`<div class="note info">Detail item SO ini sudah dipindah dari tabel aktif dan belum punya salinan di Drive. Bila arsip Google Drive aktif, salinannya dibuat otomatis dari arsip ringkas. SO yang dibersihkan manual sebelum v55 hanya punya file CSV dari export waktu itu.</div>`
   :mgr?'':`<div class="note info">Ringkasan ini diambil langsung dari server. Detail per item dapat dilihat SPV/Admin di menu Validasi.</div>`;
- $('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="sum-back">← Kembali</button><span class="muted small">${escapeHTML(d.store_name||labelStore(d.store_code))}</span></div>
+ live();$('#content').innerHTML=`<div class="crumb"><button class="btn ghost" data-act="sum-back">← Kembali</button><span class="muted small">${escapeHTML(d.store_name||labelStore(d.store_code))}</span></div>
  <div class="card"><div class="card-head"><div><h3 class="mono">${escapeHTML(d.no||'SO')}</h3><p class="muted small">${d.so_type==='PARTIAL'?'PARTIAL':'GRAND'} · ${fmtDate(d.planned_date||(d.started_at||'').slice(0,10))} · ${escapeHTML(d.store_name||'')}</p></div>
   <div class="row">${chip(d.status)}${d.archived?chip('APPROVED','Detail di arsip'):''}</div></div>
   <div class="sum-meta small muted">Mulai ${fmtDT(d.started_at)} · Submit ${fmtDT(d.submitted_at)} · Approve ${fmtDT(d.approved_at)}${d.approved_by?` oleh ${escapeHTML(d.approved_by)}`:''}</div></div>
@@ -4742,6 +4839,7 @@ function uaLabel(ua){
 const agoText=t=>{if(!t)return '—';const m=Math.max(0,Math.round((Date.now()-new Date(t).getTime())/60000));if(m<1)return 'baru saja';if(m<60)return m+' mnt lalu';const h=Math.round(m/60);if(h<48)return h+' jam lalu';return Math.round(h/24)+' hari lalu'};
 state.ver={filter:'ALL'};
 async function showVersions(){
+ const live=viewTicket();
  let d;
  try{d=await rpc('client_versions')}
  catch(e){if(sql050Missing(e))throw Error('Menu Versi Aplikasi membutuhkan SQL 050. Jalankan supabase/migrations/202612160050_sinkron_versi_drive.sql di Supabase.');throw e}
@@ -4764,7 +4862,7 @@ async function showVersions(){
  const verChip=v=>v===latest?`<span class="chip green"><i></i>${escapeHTML(v)}</span>`:`<span class="chip red"><i></i>${escapeHTML(v||'—')}</span>`;
  const devRows=list=>list.map(c=>`<tr><td>${escapeHTML(c.name||c.email||'-')}<br><small class="muted">${escapeHTML(c.email||'')}</small></td><td>${escapeHTML(uaLabel(c.user_agent))}</td><td>${verChip(c.version)}</td><td>${fmtDT(c.last_seen)}<br><small class="muted">${agoText(c.last_seen)}</small></td><td>${escapeHTML(PAGE[c.page]?.[0]||c.page||'-')}</td><td><small class="muted">${fmtDT(c.version_since)}</small></td></tr>`).join('');
  const devTable=list=>`<div class="tablewrap"><table><thead><tr><th>User</th><th>Perangkat</th><th>Versi</th><th>Terakhir aktif</th><th>Halaman</th><th>Versi sejak</th></tr></thead><tbody>${devRows(list)}</tbody></table></div>`;
- $('#content').innerHTML=`<div class="db-grid">
+ live();$('#content').innerHTML=`<div class="db-grid">
    <div class="db-tile"><small>Versi terbaru (server)</small><b class="mono ver-latest">${escapeHTML(latest)}</b><span>dari version.json saat deploy</span></div>
    <div class="db-tile"><small>Toko sudah versi terbaru</small><b>${n(cnt('OK'))} / ${n(groups.length)}</b><span>semua perangkat aktif 7 hari</span></div>
    <div class="db-tile"><small>Toko perlu update</small><b>${n(cnt('LAMA'))}</b><span>ada perangkat versi lama</span></div>
@@ -4785,6 +4883,7 @@ ACT['ver-filter']=async el=>{state.ver.filter=el.dataset.v||'ALL';await showVers
 /* ---------- Menu Arsip Google Drive ---------- */
 state.drv={token:''};
 async function showDrive(){
+ const live=viewTicket();
  let d;
  try{d=await rpc('drive_status')}
  catch(e){if(sql050Missing(e))throw Error('Menu Arsip Google Drive membutuhkan SQL 050. Jalankan supabase/migrations/202612160050_sinkron_versi_drive.sql di Supabase.');throw e}
@@ -4795,7 +4894,7 @@ async function showDrive(){
  const WHY={MENUNGGU_BA:'Ada selisih dan BA belum dibuat. Detail dihapus setelah BA selesai, diexport & dibersihkan.',MENUNGGU_BA_DIBERSIHKAN:'BA belum diexport & dibersihkan. Detail dihapus otomatis setelahnya.',DITAHAN_ADMIN:'Detail dikembalikan Admin. Dibersihkan lagi otomatis setelah 3 hari.',ADMIN_TOKEN_TIDAK_AKTIF:'Admin pembuat token sudah tidak aktif. Buat token baru.'};
  const msg=m=>WHY[m]||String(m||'').replace(/^ARSIP_DITOLAK: /,'Ditolak aturan pembersihan: ');
  const EV={UPLOAD_TERVERIFIKASI:'green',DETAIL_DIHAPUS:'green',BELUM_DIBERSIHKAN:'orange',VERIFIKASI_GAGAL:'red',ERROR:'red',RUN:'blue',ANTRI_ULANG:'blue',DETAIL_DIKEMBALIKAN:'blue',PERAPIAN_OTOMATIS:'green'};
- $('#content').innerHTML=`<div class="db-grid">
+ live();$('#content').innerHTML=`<div class="db-grid">
    <div class="db-tile"><small>SO sudah di Drive</small><b>${n(c.uploaded)}</b><span>terverifikasi jumlah baris + MD5</span></div>
    <div class="db-tile"><small>Detail sudah dihapus</small><b>${n(c.cleaned_drive)}</b><span>ringkasan tetap tampil + link Drive</span></div>
    <div class="db-tile"><small>Di Drive, belum dibersihkan</small><b>${n(c.uploaded_not_cleaned)}</b><span>${ar?.ready?'dibersihkan otomatis tiap 1 jam':'menunggu BA / syarat lain'}</span></div>

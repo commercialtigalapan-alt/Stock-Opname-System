@@ -1,6 +1,6 @@
 // v65: menyimpan FILE aplikasi (bukan data) supaya terbuka cepat dan tetap bisa dibuka saat internet putus.
 // Halaman utama selalu dicek ke server dulu, jadi versi baru langsung dipakai. Data Supabase tidak disentuh.
-const C='tsi-so-app-1';
+const C='tsi-so-app-2'; // v83: pustaka Supabase ikut di situs sendiri
 const put=async(key,res)=>{
  if(!res.ok)return;
  const c=await caches.open(C),u=new URL(key,self.location.href);
@@ -21,10 +21,6 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
  for(const k of await caches.keys())if(k.startsWith('tsi-so-app-')&&k!==C)await caches.delete(k);
  await self.clients.claim();
 })()));
-self.addEventListener('message',e=>{
- if(e.data?.type!=='CACHE')return;
- e.waitUntil(Promise.all((e.data.urls||[]).filter(u=>String(u).startsWith('https://esm.sh/')).map(async u=>{if(!await caches.match(u))await fetch(u,{mode:'cors'}).then(r=>put(u,r)).catch(()=>{})})));
-});
 self.addEventListener('fetch',e=>{
  const q=e.request,u=new URL(q.url);
  if(q.method!=='GET')return;
@@ -36,7 +32,7 @@ self.addEventListener('fetch',e=>{
   })());return;
  }
  if(own&&u.pathname.endsWith('/version.json'))return;
- if(own&&(u.searchParams.has('v')||/\.png$/.test(u.pathname))||u.origin==='https://esm.sh'){
+ if(own&&(u.searchParams.has('v')||/\.png$/.test(u.pathname))){
   e.respondWith((async()=>{const hit=await caches.match(q.url);if(hit)return hit;const r=await fetch(q);if(r.type!=='opaque')e.waitUntil(put(q.url,r.clone()));return r})());return;
  }
  if(own&&/\.(js|css|webmanifest)$/.test(u.pathname))e.respondWith((async()=>{
