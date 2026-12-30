@@ -1863,3 +1863,19 @@ td .acc-sub{font-size:11px;color:var(--muted);white-space:nowrap}
 .ba-sum small{color:#555;font-size:11px;white-space:nowrap}
 .ba-sum td.num{white-space:nowrap}
 @media screen and (max-width:640px){.ba-sum small{display:block;white-space:normal}.ba-sum td{padding:5px 6px}.ba-sum td.num{white-space:normal}}
+
+/* v78: masuk lagi tanpa menutup halaman, dan progres per SO Schedule */
+.sess-bg{position:fixed;inset:0;background:rgba(15,23,42,.6);display:grid;place-items:center;z-index:950;padding:16px;overflow:auto}
+.modal.sess-card{width:min(420px,100%);padding:20px;gap:10px;display:flex}
+.sess-card h3,.sess-card p{margin:0}
+.sess-card form{display:grid;gap:8px}
+.sess-card label{font-size:12.5px;font-weight:700}
+.sess-card .input{width:100%;box-sizing:border-box;font-size:16px}
+.sess-card .sess-err{color:#b91c1c;font-size:13px;font-weight:700}
+.sess-card .sess-err:empty{display:none}
+.sch-live .gcov-h{margin-top:0}
+.sch-row .gcov-pos{cursor:default}
+.sch-st{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+div.gcov-main{cursor:default}
+div.gcov-main:hover{border-color:transparent}
+@media(max-width:560px){.sch-row .gcov-poses{grid-template-columns:repeat(4,minmax(0,1fr))}.sch-row .gcov-pos{padding:5px 6px}.sch-row .gcov-pos>span{display:none}.sch-row .gcov-pos small{font-size:10.5px}}

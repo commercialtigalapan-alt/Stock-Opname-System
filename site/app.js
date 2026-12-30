@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v077';
+export const APP_VERSION='20261230-v078';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -56,11 +56,69 @@ async function reportRpc(name,args={}){
  reportPending.set(key,req);
  return req;
 }
+/* ---------- v78: sesi login habis ----------
+   Tanpa sesi, permintaan terkirim sebagai tamu dan database menjawab "permission denied for function tsi_so_...".
+   Permintaan yang ditolak seperti itu belum menjalankan apa pun, jadi aman diulang: sesi disegarkan dulu; bila memang
+   sudah habis, muncul jendela Masuk lagi di atas halaman dan permintaan yang tertunda dilanjutkan sesudahnya. */
+const authLost=e=>!!e&&(/^PGRST30[123]$/.test(e.code||'')||(e.code==='42501'&&/permission denied for (function|schema)/i.test(e.message||'')));
+let sessBusy=null,sessWait=null,sessLeaving=false;
+const sessionCheck=e=>sessBusy||(sessBusy=(async()=>{
+ let {data,error}=await sb.auth.getSession();
+ if(data?.session&&/^PGRST/.test(e.code||''))({data,error}=await sb.auth.refreshSession());
+ if(data?.session)return 'ok';
+ return error&&(netDown(error)||error.name==='AuthRetryableFetchError')?'net':'lost';
+})().finally(()=>{sessBusy=null}));
+async function callRpc(fn,args){
+ let r=await sb.rpc(fn,args);
+ if(!authLost(r.error))return r;
+ const s=await sessionCheck(r.error);
+ if(s==='net')return {data:null,error:{message:'Failed to fetch'}}; // sinyal putus saat sesi disegarkan: akun tetap masuk
+ if(s==='lost'){
+  if(!state.me)return {data:null,error:{code:'PGRST301',message:'Sesi berakhir. Silakan masuk lagi.'}};
+  await relogin();
+ }
+ r=await sb.rpc(fn,args);
+ if(authLost(r.error)&&r.error.code==='42501')return {data:null,error:{code:'TSI_IZIN',message:`Server belum memberi izin untuk ${fn}. Admin perlu menjalankan SQL 202612300078_izin_dan_live_jadwal.sql di Supabase.`}};
+ return r;
+}
+function relogin(){
+ if(sessWait)return sessWait.p;
+ const w=sessWait={email:String(state.me?.email||'')};
+ w.p=new Promise((ok,no)=>{w.ok=ok;w.no=no});w.p.catch(()=>{});
+ const ov=document.createElement('div');ov.id='sessModal';ov.className='sess-bg';
+ ov.innerHTML=`<div class="modal sess-card" role="dialog" aria-modal="true" aria-labelledby="sessT"><h3 id="sessT">Sesi login habis</h3>
+  <p>Masuk lagi untuk melanjutkan. Halaman ini tidak ditutup, dan hitungan yang sudah diketik tetap aman di perangkat ini.</p>
+  <form id="sessForm" novalidate><label for="sessMail">Email</label><input id="sessMail" class="input" type="email" autocomplete="username" value="${escapeHTML(w.email)}" readonly/>
+  <label for="sessPass">Password</label><input id="sessPass" class="input" type="password" autocomplete="current-password"/>
+  <p class="sess-err" id="sessErr" role="alert"></p><button class="btn primary" type="submit" id="sessBtn">Masuk lagi</button></form>
+  <button class="link-btn" type="button" id="sessOut">Keluar atau ganti akun</button></div>`;
+ document.body.appendChild(ov);$('#sessPass').focus();
+ $('#sessForm').onsubmit=async e=>{e.preventDefault();
+  const password=$('#sessPass').value,b=$('#sessBtn'),say=t=>{const el=$('#sessErr');if(el)el.textContent=t};
+  if(!password)return say('Isi password dulu.');
+  b.disabled=true;b.textContent='Memproses…';say('');
+  try{const {data,error}=await sb.auth.signInWithPassword({email:w.email,password});if(error)throw error;sessBack(data.session)}
+  catch(ex){say(netDown(ex)?'Tidak ada internet. Coba lagi setelah tersambung.':/invalid login/i.test(ex.message||'')?'Password salah.':ex.message);b.disabled=false;b.textContent='Masuk lagi'}};
+ $('#sessOut').onclick=()=>{sessEnd();w.no(Error('Anda keluar dari akun ini.'));ACT['logout']().catch(()=>{state.me=null;loginView()})};
+ return w.p;
+}
+function sessEnd(){$('#sessModal')?.remove();sessWait=null}
+function sessBack(session){
+ const w=sessWait;if(!w||!session)return;
+ if(String(session.user?.email||'').toLowerCase()!==w.email.toLowerCase()){location.reload();return} // akun lain masuk lewat tab lain
+ sessEnd();w.ok();toast('Sudah masuk lagi. Pekerjaan dilanjutkan.');
+ if(state.page==='count'){syncDrafts();refreshCountRows()}
+}
+// Dipanggil dari onAuthStateChange. Ditunda sebentar karena fungsi auth tidak boleh dipanggil di dalamnya.
+function sessEvent(ev,session){
+ if(ev==='SIGNED_OUT')setTimeout(()=>{if(state.me&&!sessLeaving)relogin()},0);
+ else if(session&&(ev==='SIGNED_IN'||ev==='TOKEN_REFRESHED'))setTimeout(()=>sessBack(session),0);
+}
 // v70: pembaruan di belakang layar (live, perubahan dari perangkat lain) tidak menyalakan garis loading.
 let silentNow=0;
 const silently=async f=>{silentNow++;try{return await f()}finally{silentNow--}};
 const rpc=async(name,args={})=>{const show=!silentNow;if(show)busy(1);try{
- const {data,error}=await sb.rpc('tsi_so_'+name,args);
+ const {data,error}=await callRpc('tsi_so_'+name,args);
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
  if(SYNC_RPCS.has(name)){invalidateReportCache();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
@@ -321,6 +379,7 @@ function loginView(message=''){
  $('#signUpBtn').addEventListener('click',async()=>{const email=$('#email').value.trim(),password=$('#password').value;if(!email||password.length<6){toast('Isi email dan password minimal 6 karakter.',true);return}const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.href.split('?')[0]}});toast(error?error.message:'Pendaftaran diproses. Minta Admin mengaktifkan akun.',!!error)});
 }
 async function start(){
+ sessLeaving=false;
  const {data:{session},error}=await sb.auth.getSession();
  if(!session){if(netDown(error))return offlineView();loginView();return}
  try{const meReq=rpc('me');state.page='dashboard';dashReqs().forEach(p=>p.catch(()=>{}));badgeCounts('').catch(()=>{});
@@ -386,7 +445,7 @@ async function softRefresh(){
 }
 ACT['refresh']=async()=>{try{await softRefresh();await render();toast('Data diperbarui dari server')}catch(ex){toast(ex.message,true)}};
 ACT['app-reset']=()=>{location.reload()};
-ACT['logout']=async()=>{$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
+ACT['logout']=async()=>{sessLeaving=true;$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
  for(const [id,title,icon,section] of menu()){
   if(section!==last){html+=`<div class="nav-sec">${section}</div>`;last=section}
@@ -1860,7 +1919,7 @@ async function refreshCountRows(){
  try{
   if(countRowsAvailable){
    try{
-    const res=await sb.rpc('tsi_so_count_rows',{p_cycle:d.cycle_id,p_skus:trs.map(t=>t.dataset.sku)});
+    const res=await callRpc('tsi_so_count_rows',{p_cycle:d.cycle_id,p_skus:trs.map(t=>t.dataset.sku)});
     if(res.error)throw res.error;
     countLastFetchedAt=Date.now();
     if(state.count.data!==d)return;
@@ -3079,6 +3138,41 @@ async function loadAudit(){
  box.innerHTML=`<h3 class="heading">Audit Trail (100 aktivitas terakhir)</h3>${rows.length?`<div class="tablewrap"><table><thead><tr><th>Waktu</th><th>User</th><th>Toko</th><th>Aktivitas</th><th>Detail</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${escapeHTML(new Date(r.at).toLocaleString('id-ID'))}</td><td>${escapeHTML(r.user||'-')}</td><td>${escapeHTML(r.store||'-')}</td><td>${escapeHTML(r.event)}</td><td class="small mono">${escapeHTML(JSON.stringify(r.meta||{}).slice(0,160))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada aktivitas.</div>'}`;
 }
 
+/* ---------- v78: kotak cari langsung bekerja saat diketik ----------
+   Hasil dimuat 0,4 detik setelah berhenti mengetik, dan daftar penuh kembali saat kotak dikosongkan. Hanya satu
+   permintaan berjalan pada satu waktu: huruf yang diketik selama menunggu dicari sekali lagi sesudahnya, jadi hasil
+   lama tidak pernah menimpa hasil baru. Tombol Cari dan Enter tetap bisa dipakai. */
+const LIVE_FIND={countSearch:'count-find',valSearch:'val-find',covSearch:'cov-find',gcovSearch:'gcov-find',covSkipSearch:'cov-skip-find',arcSearch:'arc-find',trackSearch:'track-apply',repSearch:'repeat-apply'};
+const LIVE_FORM={nbQ:'nbForm',nbFindQ:'nbFind'};
+const finder={el:null,timer:null,busy:false,at:0,done:''};
+function covTyping(){return isTypingAny()&&!(document.activeElement===finder.el&&Date.now()-finder.at>3000&&!finder.busy)}
+function findLater(ms){clearTimeout(finder.timer);finder.timer=setTimeout(liveFindRun,ms)}
+async function liveFindRun(){
+ const el=finder.el;if(!el||!el.isConnected||finder.busy)return;
+ const form=LIVE_FORM[el.id];
+ if(form){$('#'+form)?.requestSubmit();return}
+ const q=el.value.trim();if(q===finder.done)return;
+ finder.busy=true;finder.done=q;
+ try{await ACT[LIVE_FIND[el.id]]()}catch(ex){toast(ex.message,true)}finally{finder.busy=false}
+ if(finder.el?.isConnected&&finder.el.value.trim()!==finder.done)findLater(150);
+}
+document.addEventListener('focusin',e=>{const t=e.target;if(t===finder.el||!(LIVE_FIND[t.id]||LIVE_FORM[t.id]))return;clearTimeout(finder.timer);finder.el=t;finder.done=t.value.trim()});
+document.addEventListener('input',e=>{const t=e.target;if(!LIVE_FIND[t.id]&&!LIVE_FORM[t.id])return;finder.el=t;finder.at=Date.now();findLater(400)});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&LIVE_FIND[e.target.id]){e.preventDefault();findLater(0)}});
+// Menyentuh bagian lain: kotak cari tidak mengambil kursor kembali.
+document.addEventListener('pointerdown',e=>{if(finder.el&&e.target!==finder.el)finder.keep=false;else finder.keep=true},true);
+document.addEventListener('focusin',e=>{finder.keep=e.target===finder.el});
+// Halaman digambar ulang bersama kotak carinya: ketikan dan kursor dipindah ke kotak yang baru.
+new MutationObserver(()=>{
+ const old=finder.el;if(!old||old.isConnected)return;
+ const el=LIVE_FIND[old.id]&&$('#'+old.id);if(!el){finder.el=null;clearTimeout(finder.timer);return}
+ finder.el=el;
+ const at=old.selectionStart??old.value.length;
+ if(finder.busy||(finder.keep&&old.value.trim()!==finder.done))el.value=old.value;else finder.done=el.value.trim();
+ if(!finder.keep||(document.activeElement&&document.activeElement!==document.body))return;
+ el.focus({preventScroll:true});try{el.setSelectionRange(at,at)}catch(e){}
+}).observe(root,{childList:true,subtree:true});
+
 /* ---------- Mulai ---------- */
 (async()=>{const {data:{session}}=await sb.auth.getSession();if(session)await start();else if(navigator.onLine===false&&hasLogin())offlineView();else loginView()})();
 
@@ -3223,29 +3317,74 @@ function covLiveStart(cid){
  if(covLive?.cid===cid)return;
  covLiveStop();
  const me=covLive={cid,sig:'',next:0,busy:false,timer:setInterval(async()=>{
-  if(!state.me||state.page!=='coverage'||state.cov.tab!=='GRAND'||state.cov.g.cycle!==cid||state.cov.skipMode)return covLiveStop();
-  if(me.busy||Date.now()<me.next||document.visibilityState==='hidden'||isTypingAny()||modalOpen()||$('#appSheet'))return;
+  const g=state.cov.g;
+  if(!state.me||state.page!=='coverage'||state.cov.tab==='ITEM'||g.cycle!==cid||state.cov.skipMode)return covLiveStop();
+  if(me.busy||Date.now()<me.next||document.visibilityState==='hidden'||covTyping()||modalOpen()||$('#appSheet'))return;
   me.busy=true;
   try{
-   const r=await sb.rpc('tsi_so_grand_pulse',{p_cycle:cid});
-   if(r.error||covLive!==me||isTypingAny())return;
-   if(r.data===me.sig)return;
+   const sch=s78State!==false,t0=Date.now();
+   const r=await (sch?callRpc('tsi_so_schedule_live',{p_store:state.cov.store,p_sig:me.sig}):callRpc('tsi_so_grand_pulse',{p_cycle:cid}));
+   if(r.error||covLive!==me||covTyping())return;
    // Sidik ini dibaca SEBELUM datanya, supaya hitungan yang masuk di tengah tidak terlewat.
    // Bila server sedang lambat, jeda berikutnya otomatis lebih panjang (paling lama 20 detik).
-   const t=Date.now();me.sig=r.data;
-   try{await silently(()=>showGrandCov({live:true}))}catch(e){me.sig='';throw e}
-   me.next=Date.now()+Math.min(20000,(Date.now()-t)*5);
+   const wait=()=>{me.next=Date.now()+Math.min(20000,(Date.now()-t0)*5)};
+   if(!sch){
+    if(r.data===me.sig)return;
+    me.sig=r.data;
+    try{await silently(()=>showGrandCov({live:true}))}catch(e){me.sig='';throw e}
+    return wait();
+   }
+   if(r.data.same)return wait();
+   const set=r.data.rows.map(x=>x.id+x.status).join(),row=r.data.rows.find(x=>x.id===cid)?.sig,list=me.set!==undefined&&me.set!==set;
+   g.live=r.data;g.liveAt=Date.now();me.sig=r.data.sig;me.set=set;
+   if(list){g.openAt=0;g.open=null} // ada jadwal baru, SO dimulai, atau Submit
+   if(list||row!==me.row){
+    me.row=row;
+    try{await silently(()=>showGrandCov({live:true}))}catch(e){me.sig='';me.row='';throw e}
+   }else paintSch(); // hanya SO lain yang berubah: cukup daftar SO Schedule
+   wait();
   }catch(e){}finally{me.busy=false}
  },5000)};
 }
+/* ---------- v78: live per SO Schedule ----------
+   Satu baris per SO di toko ini. Satu permintaan ringan tiap 5 detik mencakup semua SO; tabel item hanya dimuat ulang
+   bila SO yang sedang dibuka berubah. Tanpa SQL 078 halaman ini bekerja seperti v77. */
+let s78State=null; // false = SQL 078 belum dijalankan
+async function s78Load(store){
+ if(s78State===false)return null;
+ try{const d=await rpc('schedule_live',{p_store:store});s78State=true;return d}
+ catch(ex){if(rpcMissing(ex,'schedule_live')){s78State=false;state.online=true}return null}
+}
+function schHTML(){
+ const c=state.cov,g=c.g,v=g.live;
+ if(s78State===false)return canManage()?'<div class="note warning small">Live per SO Schedule belum aktif. Jalankan SQL <b>202612300078_izin_dan_live_jadwal.sql</b> di Supabase, lalu Refresh.</div>':'';
+ if(!v||g.liveStore!==c.store)return '';
+ const no=new Map([...(g.peers||[]),...(g.open||[])].map(r=>[r.id,r.no])),mine=v.rows.filter(x=>soTypeOf(x)===c.tab);
+ const run=mine.filter(x=>x.status!=='SCHEDULED').sort((p,q)=>String(no.get(p.id)||'').localeCompare(String(no.get(q.id)||''))),sch=mine.length-run.length;
+ if(!run.length)return '';
+ const grand=c.tab==='GRAND',now=run.some(x=>['COUNTING','RECOUNT'].includes(x.status)),canOpen=x=>(g.open||[]).some(r=>r.id===x.id);
+ const row=(x,all)=>{
+  const on=!all&&g.cycle===x.id,done=x.total-x.kosong,p=x.fin?100:gcovPct(done,x.total);
+  const pos=([k,l])=>{const f=Number(x.isi[k])||0,q=x.fin?100:gcovPct(f,x.total);return `<span class="gcov-pos"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(x.total)}</span></span>`};
+  const inner=`<span class="gcov-tt"><b>${all?`Semua Grand SO (${n(x.so)} SO)`:escapeHTML(no.get(x.id)||`SO ${fmtDate(x.planned_date)}`)}</b><b class="${p===100?'pt-ok':''}">${p}%</b></span>
+   <span class="bar"><span style="width:${p}%"></span></span>${all?'':`<span class="sch-st">${chip(x.status,CYC_LAB[x.status]||'Approved')}${x.fin&&x.status!=='APPROVED'?'<small class="pt-ok">✓ semua tim selesai</small>':''}</span>`}
+   <small><b>${n(x.total)} SKU</b> · ${n(done)} diisi · ${n(x.kosong)} belum</small>${x.dinilai?`<small class="gcov-acc">Akurasi: SKU <b class="${accCls(accOf67(x))}">${accP(x)}</b> (${n(x.tally)} / ${n(x.dinilai)} item)${x.qty==null?'':` · QTY <b class="${accCls(x.qty)}">${PA(x.qty)}</b>`}${x.sys==null?'':` (selisih ${n(x.abs)} / ${n(x.sys)} pcs)`}</small>`:''}`;
+  return `<div class="gcov-row sch-row ${all?'all':on?'on':''}">${all||!canOpen(x)?`<div class="gcov-main">${inner}</div>`:`<button class="gcov-main" data-act="gcov-sch" data-id="${escapeHTML(x.id)}" aria-pressed="${on}">${inner}</button>`}
+   <div class="gcov-poses">${POS.map(pos).join('')}</div></div>`};
+ return `<div class="card sch-live"><h4 class="gcov-h">Progres semua ${grand?'Grand':'Partial'} SO ${now?'<span class="acc-live"><i></i>Live</span>':''} <small class="muted">klik satu SO untuk melihat tim dan SKU-nya · diperbarui ${new Date(v.at).toLocaleTimeString('id-ID')}</small></h4>
+  <div class="gcov-rows">${grand&&run.length>1?row(v.grand,true):''}${run.map(x=>row(x)).join('')}</div>${sch?`<p class="small muted">${n(sch)} SO masih terjadwal. Progresnya muncul di sini setelah dimulai.</p>`:''}</div>`;
+}
+function paintSch(){const el=$('#covSch');if(el)el.innerHTML=schHTML()}
+ACT['gcov-sch']=async el=>{if(state.cov.g.cycle===el.dataset.id)return;gcovReset({cycle:el.dataset.id});await showGrandCov()};
 let gcovSeq=0;
 async function showGrandCov({live=false}={}){
  const seq=++gcovSeq,stale=()=>seq!==gcovSeq||state.page!=='coverage'||state.cov.tab==='ITEM'||state.cov.skipMode;
  const c=state.cov,g=c.g,store=state.me.role==='store';
  // Ganti tim, filter, halaman, atau cari: daftar SO yang baru dimuat dipakai lagi.
  const reuse=!!g.open&&g.openStore===c.store&&(live||Date.now()-(g.openAt||0)<60000);
- const open=reuse?g.open:assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store&&OPEN_ST.includes(r.status));
- if(stale())return;g.open=open;g.openStore=c.store;if(!reuse)g.openAt=Date.now();
+ const semua=reuse?null:assignNo(await listSO({store:c.store,open:true})).filter(r=>r.store_code===c.store);
+ const open=reuse?g.open:semua.filter(r=>OPEN_ST.includes(r.status));
+ if(stale())return;g.open=open;g.openStore=c.store;if(semua)g.peers=semua;if(!reuse)g.openAt=Date.now();
  // Pertama dibuka: tab yang punya SO berjalan, Grand didahulukan.
  if(!c.tab){const has=(t,f)=>open.some(r=>soTypeOf(r)===t&&f(r)),run=r=>r.status!=='SCHEDULED';c.tab=has('GRAND',run)?'GRAND':has('PARTIAL',run)?'PARTIAL':'GRAND'}
  const tl=c.tab==='GRAND'?'Grand SO':'Partial SO',list=open.filter(r=>soTypeOf(r)===c.tab);
@@ -3254,6 +3393,8 @@ async function showGrandCov({live=false}={}){
    ${store?`<span class="chip blue">${escapeHTML(labelStore(c.store))}</span>`:`<select class="input select" data-change="cov-store" aria-label="Toko">${storeOptions(c.store,false)}</select>`}${body}</div></div>`;
  if(!g.cycle){covLiveStop();$('#content').innerHTML=head('')+`<div class="card empty">Belum ada ${tl} yang terjadwal atau berjalan di ${escapeHTML(labelStore(c.store)||c.store)}.</div>`;return}
  const marksReq=c.tab==='GRAND'?g65Marks(g.cycle):Promise.resolve({});
+ // Mencari, ganti filter atau halaman: daftar SO Schedule yang masih baru dipakai lagi (live tetap memperbaruinya).
+ const schReq=g.live&&g.liveStore===c.store&&(live||Date.now()-g.liveAt<30000)?null:s78Load(c.store);
  const grand=c.tab==='GRAND';
  if(g.filter==='TUNGGU'&&(!grand||g67State===false))g.filter='ALL';
  const own=grand&&g67State&&ACC_FILTERS.has(g.filter); // daftar selisih/tally/menunggu memakai penilaian live
@@ -3274,7 +3415,9 @@ async function showGrandCov({live=false}={}){
   Object.assign(d.summary,acc.ringkas);d.selisih=acc.semua.selisih;d.teams.forEach(t=>{const v=acc.tim[t.key];if(v){t.acc=v;t.selisih=v.selisih}});
  }
  // Saat baru dibuka sidiknya kosong, jadi cek pertama menyamakan data sekali tanpa terlihat.
- if(grand&&d&&g67State&&['COUNTING','RECOUNT'].includes(d.status))covLiveStart(g.cycle);else covLiveStop();
+ if(schReq){const v=await schReq;if(stale())return;g.live=v;g.liveStore=c.store;g.liveAt=Date.now()}
+ const jalan=st=>['COUNTING','RECOUNT'].includes(st);
+ if(d&&(s78State?list.some(r=>jalan(r.status)):grand&&g67State&&jalan(d.status)))covLiveStart(g.cycle);else covLiveStop();
  if(d&&!own){g.rowKey=key;g.rowSkus=d.items.map(x=>x.sku)}
  if(!d){$('#content').innerHTML=head('')+'<div class="card"><div class="note warning">Cakupan per tim belum aktif. Admin perlu menjalankan SQL <b>202612280061_grand_isi_ringan.sql</b> lalu <b>202612280062_cakupan_per_pos.sql</b> di Supabase, lalu Refresh.</div></div>';return}
  if(g.team&&!d.teams.some(t=>t.key===g.team)){gcovReset();return showGrandCov()} // tim diganti / dipindah
@@ -3290,10 +3433,10 @@ async function showGrandCov({live=false}={}){
  const luarBtn=Number(d.luar)>0&&nb64State!==false?`<button class="link-btn" data-act="nb-open" data-id="${escapeHTML(g.cycle)}">Lihat${['SCHEDULED','COUNTING'].includes(d.status)?' &amp; tambahkan':''}</button>`:'';
  const qty=x=>{const f=POS.filter(([k])=>x[k]!=null&&Number(x[k])!==0).map(([k,l])=>`${l} <b>${n(x[k])}</b>`);return f.join(' · ')||(POS.some(([k])=>x[k]!=null)?'0':'—')};
  const st=x=>x.isi==='LUAR'?'<span class="chip gray">Di luar SO ini</span>':x.reason&&x.reason===G61_NOTE?chip('RECOUNT','Dihitung 0 saat Submit'):x.st==='TUNGGU'?chip('COUNTING','Menunggu tim lain'):x.st==='TALLY'||x.st==='SELISIH'?chip(x.st):x.isi==='EMPTY'?chip('BELUM','Belum diisi'):x.total==null?chip('COUNTING','Sebagian kolom'):chip(x.status);
- if(live&&(isTypingAny()||modalOpen()||$('#appSheet'))){if(covLive)covLive.sig='';return} // sedang dipakai: coba lagi 5 detik berikutnya
+ if(live&&(covTyping()||modalOpen()||$('#appSheet'))){if(covLive)covLive.sig='';return} // sedang dipakai: coba lagi 5 detik berikutnya
  const keepX=live?$('.gcov-table')?.closest('.tablewrap')?.scrollLeft||0:0,keepY=scrollY;
  $('#content').innerHTML=head(`<select class="input select gcov-cycle" data-change="gcov-cycle" aria-label="${tl}">${list.map(r=>`<option value="${escapeHTML(r.id)}" ${r.id===g.cycle?'selected':''}>${escapeHTML(r.no||'SO')} · ${CYC_LAB[r.status]}</option>`).join('')}</select>
-   <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
+   <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`<div id="covSch">${schHTML()}</div>
  <div class="card">
   <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
   ${canMark&&allFin?notSubmittedHTML(btn('Buka Counting','count-open','primary',{store:c.store,cycle:g.cycle})):''}
@@ -3357,9 +3500,9 @@ ACT['nb-check']=async el=>{
  const ov=nbModal('nbCheck','Cek Barang',`${escapeHTML(labelStore(store))}${type==='GRAND'?' · Grand SO':''}`,`<form class="toolbar" id="nbForm"><input id="nbQ" class="input grow" maxlength="120" placeholder="Nama barang, misalnya: vest hitam" autocomplete="off"/><button class="btn primary">Cek</button></form><div id="nbOut" class="small muted">Ketik sebagian nama barang yang tidak terbaca.</div>`);
  $('#nbQ').focus();
  ov.querySelector('form').addEventListener('submit',async e=>{
-  e.preventDefault();const q=$('#nbQ').value.trim(),out=$('#nbOut');if(!q)return;
+  e.preventDefault();const q=$('#nbQ').value.trim(),out=$('#nbOut'),old=()=>$('#nbQ')?.value.trim()!==q;if(!q){out.textContent='Ketik sebagian nama barang yang tidak terbaca.';return}
   try{
-   out.textContent='Memeriksa…';const d=await nb63Rpc('item_check',{p_store:store,p_search:q});
+   out.textContent='Memeriksa…';const d=await nb63Rpc('item_check',{p_store:store,p_search:q});if(old())return;
    if(!d){out.textContent=NB_SQL;return}
    out.innerHTML=d.total?`<p>${n(d.total)} barang ditemukan${d.total>d.items.length?`, tampil ${n(d.items.length)} pertama`:''}. Inventory ${d.uploaded_at?nbWhen(d.uploaded_at):'—'}.</p>${d.items.map(x=>`<div class="nb-item"><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.category||'(Tanpa kategori)')} · stok sistem ${n(x.ending)}</small></div><div>${nbWhy(x,type)}</div></div>`).join('')}`
     :`<div class="note warning"><b>"${escapeHTML(q)}" tidak ada di inventory aplikasi.</b> File terakhir di-upload ${d.uploaded_at?nbWhen(d.uploaded_at):'—'}. Pastikan barang sudah masuk ke outlet ini di Moka dan stoknya tidak minus, lalu ekspor dan Upload Inventory lagi.</div>`;
@@ -3402,7 +3545,7 @@ async function nbOutOpen(id,d){
   paint();
  };
  draw();
- ov.querySelector('#nbFind')?.addEventListener('submit',async e=>{e.preventDefault();try{const r=await nb64Rpc('out_items',{p_cycle:id,p_search:$('#nbFindQ').value.trim()});if(r&&ov.isConnected){list=r.items;found=r.found;draw()}}catch(ex){toast(ex.message,true)}});
+ ov.querySelector('#nbFind')?.addEventListener('submit',async e=>{e.preventDefault();const q=$('#nbFindQ').value.trim();try{const r=await nb64Rpc('out_items',{p_cycle:id,p_search:q});if(r&&ov.isConnected&&$('#nbFindQ').value.trim()===q){list=r.items;found=r.found;draw()}}catch(ex){toast(ex.message,true)}});
  ov.addEventListener('change',e=>{
   const put=(x,on)=>on?picked.set(x.sku,x):picked.delete(x.sku);
   if(e.target.id==='nbAll')list.filter(can).forEach(x=>put(x,e.target.checked));
@@ -4239,7 +4382,7 @@ ACT['admin-delete']=async el=>{
  await rpc('admin_delete_user',{p_user:el.dataset.id});
  toast('Akun dihapus permanen.');await render();
 };
-sb.auth.onAuthStateChange((ev)=>{if(ev==='PASSWORD_RECOVERY')setTimeout(()=>openPassModal(true),400)});
+sb.auth.onAuthStateChange((ev,session)=>{if(ev==='PASSWORD_RECOVERY')setTimeout(()=>openPassModal(true),400);sessEvent(ev,session)});
 
 /* ---------- v50: versi aplikasi per perangkat, sinkron otomatis, Ringkasan SO, Arsip Google Drive ----------
    Penyebab beda tampilan master vs toko yang ditangani:
