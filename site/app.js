@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v080';
+export const APP_VERSION='20261230-v082';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -2336,6 +2336,36 @@ function monthFolders(pg,rows,keyOf,inner,meta){
   return `<details class="card store-folder month-folder" data-mfkey="${pg}|${k}"${open?' open':''}><summary><span class="sf-name">${mfLabel(k)}</span><span class="sf-meta">${meta(g)}</span></summary>${inner(g)}</details>`}).join('');
 }
 
+/* ---------- v82: posisi setiap Grand SO ----------
+   SO hilang dari Validasi begitu di-Approve, dan BA harus dibuat sendiri. Panel ini menunjukkan SO sedang di tahap mana. */
+let g82State=null; // false = SQL 082 belum dijalankan
+async function traceLoad(){
+ if(g82State===false)return null;
+ try{const d=await rpc('grand_trace',{});g82State=true;return d.rows}
+ catch(ex){if(rpcMissing(ex,'grand_trace')){g82State=false;state.online=true}return null}
+}
+function tracePos(x){
+ const s=x.status;
+ if(s==='COUNTING')return['Belum di-Submit toko',btn('Buka Counting','count-open','outline sm',{store:x.store_code,cycle:x.id})];
+ if(s==='RECOUNT')return['Dikembalikan ke toko untuk hitung ulang, belum di-Submit lagi',''];
+ if(s==='SUBMITTED')return[`Menunggu validasi${x.spv?' · SPV: '+escapeHTML(x.spv):'. <b class="acc-low">Belum ada SPV aktif untuk toko ini</b>'}`,btn('Validasi','val-open','primary sm',{id:x.id,store:x.store_code})];
+ if(x.ba_no)return[x.ba_dibersihkan?`BA ${escapeHTML(x.ba_no)} sudah dibersihkan`:`BA <span class="mono">${escapeHTML(x.ba_no)}</span> · ${x.mgr_at?'disetujui Manager':x.spv_at?'menunggu Manager':'menunggu tanda tangan SPV'}`,x.ba_id?btn('Buka BA','trace-ba','outline sm',{id:x.ba_id}):''];
+ return[`<b class="acc-low">Sudah Approved${x.approved_by?' oleh '+escapeHTML(x.approved_by):''}, BA belum dibuat</b>${Number(x.selisih)===0?' (tanpa selisih)':''}`,x.bisa_ba?btn('Buat BA','trace-make','primary sm',{id:x.id}):'<span class="small muted">Detail sudah dibersihkan</span>'];
+}
+const traceRow=x=>{const [t,b]=tracePos(x);return `<div class="nb-item"><div><b class="mono">${escapeHTML(x.no)}</b><small>${escapeHTML(x.store_name)} · ${escapeHTML(x.pic||'-')}${x.submitted_at?` · Submit ${fmtDT(x.submitted_at)}`:''}</small><small>${t}</small></div><div>${b}</div></div>`};
+// hanya = 'BA': cukup SO yang sudah Approved tetapi belum punya BA
+async function paintTrace(sel,hanya=''){
+ const rows=await traceLoad(),box=$(sel);if(!box)return;
+ if(!rows){box.innerHTML=g82State===false&&canManage()?'<div class="note warning small">Posisi setiap Grand SO belum aktif. Jalankan SQL <b>202612300082_posisi_so_dan_ba_gabungan.sql</b> di Supabase, lalu Refresh.</div>':'';return}
+ const no=rows.filter(x=>x.status==='APPROVED'&&!x.ba_no),siap=no.filter(x=>x.bisa_ba),make=siap.length>1?btn(`Buat ${n(siap.length)} BA sekaligus`,'trace-make-all','outline sm'):'';state.trace=rows;
+ if(hanya){box.innerHTML=no.length?`<details class="note warning small v-wait" open><summary><b>${n(no.length)} Grand SO sudah Approved tetapi BA-nya belum dibuat</b></summary>${no.map(traceRow).join('')}${make}</details>`:'';return}
+ box.innerHTML=rows.length?`<details class="note info small v-wait" ${no.length?'open':''}><summary><b>Posisi setiap Grand SO (${n(rows.length)})</b>${no.length?` · <b class="acc-low">${n(no.length)} Approved belum punya BA</b>`:''}</summary><p>SO pindah dari daftar Validasi begitu di-Approve. Nomor urut SO bisa bergeser bila ada SO lain di tanggal yang sama yang dihapus, jadi cocokkan juga PIC dan jam Submit.</p>${[...no,...rows.filter(x=>!no.includes(x))].map(traceRow).join('')}${make}</details>`:'';
+}
+ACT['trace-ba']=async el=>{const b=baState();b.open=el.dataset.id;b.all=[];state.validation.open=false;state.page='ba';try{const m=await g53Rpc('ba_meta',{});b.hasMeta=!!m;b.all=m||[]}catch(e){}await render()};
+async function traceMake(ids){let k=0;for(const id of ids){const x=await rpc('ba_create',{p_cycle:id});if(!x.existed)k++}toast(`${n(k)} BA dibuat. Lihat di menu Berita Acara.`);await render()}
+ACT['trace-make']=el=>traceMake([el.dataset.id]);
+ACT['trace-make-all']=async()=>{const ids=(state.trace||[]).filter(x=>x.bisa_ba).map(x=>x.id);if(ids.length&&confirm(`Buat ${n(ids.length)} BA untuk Grand SO yang sudah Approved?`))await traceMake(ids)};
+
 /* ---------- Validasi SPV: sistem live, 4 posisi, status, alasan Store, qty & alasan SPV ---------- */
 async function showValidation(){
  const v=state.validation;
@@ -2352,9 +2382,9 @@ async function showValidation(){
    <select id="vStatus" class="input" data-change="v-status"><option value="ALL" ${v.status==='ALL'?'selected':''}>Semua Status</option><option value="SUBMITTED" ${v.status==='SUBMITTED'?'selected':''}>Validasi SPV</option></select>${sortHTML('vlist-sort',VLIST_SORT,sortSaved('tsiSO_vlistsort',VLIST_SORT))}</div>
   <div class="bulkbar"><button class="btn outline" data-act="val-sel-all">Pilih semua</button><button class="btn outline" data-act="val-sel-none">Kosongkan</button>
    <button class="btn dark" data-act="val-csv-sel">⤓ Export CSV terpilih (draft)</button><span class="muted small" id="valSelCount">${n((state.validation.sel||new Set()).size)} dipilih</span></div>
-  <div id="acc69"></div><div id="vWait"></div><div id="vBody"></div>
+  <div id="acc69"></div><div id="vWait"></div><div id="vBody"></div><div id="vTrace"></div>
  </div>`;
- drawValRows();
+ drawValRows();if(typeTabs().val==='GRAND')silently(()=>paintTrace('#vTrace')).catch(()=>{});
  accFill(v.rows.map(r=>r.id),v.acc);
 }
 function valAcc(r){const t=(r.tally||0)+(r.variance||0);return t?(r.tally||0)/t:null}
@@ -2435,7 +2465,8 @@ async function loadValidation(){
  const acc=complete?tally/complete:null;
  const mini=(cls,l,val,sub)=>`<div class="mini ${cls}"><small>${l}</small><b>${val}</b><span>${sub||''}</span></div>`;
  const editable=st==='SUBMITTED';
- const noBA=st==='APPROVED'&&(sum.total_skus||0)>0&&sum.variance_skus===0&&sum.missing_skus===0;
+ const grand82=(v.rows||[]).concat(v.wait||[],state.trace||[]).some(r=>r.id===v.cycle&&(r.so_type==='GRAND'||'ba_no' in r));
+ const noBA=!grand82&&st==='APPROVED'&&(sum.total_skus||0)>0&&sum.variance_skus===0&&sum.missing_skus===0;
  const rowHTML=x=>{const reason=x.spv_note||x.store_note||'';const delta=x.delta==null?'—':signed(x.delta);return `<tr data-sku="${escapeHTML(x.sku)}">
    <td class="nm"><div class="nm-sub">${nameBadge(x.name,x.category)}${x.team?`<span class="team-tag">${escapeHTML(x.team)}</span>`:''}</div></td>
    ${editable
@@ -3266,20 +3297,24 @@ async function showCoverage(){
 /* ---------- v61: Cakupan Grand SO + progres per tim ---------- */
 const covTabsHTML=()=>`<div class="type-tabs" role="tablist">${[['GRAND','Grand SO','grand'],['PARTIAL','Partial SO','partial'],['ITEM','Putaran Partial','partial']].map(([v,l,k])=>`<button class="type-tab ${state.cov.tab===v?'on':''} ${k}" data-act="cov-tab" data-v="${v}" role="tab" aria-selected="${state.cov.tab===v}">${l}</button>`).join('')}</div>`;
 const gcovReset=o=>Object.assign(state.cov.g,{team:'',filter:'ALL',search:'',offset:0},o||{});
-const GCOV_LABEL={ALL:'Semua item',EMPTY:'Belum diisi',PART:'Sebagian kolom',DONE:'Lengkap',SELISIH:'Selisih',TALLY:'Tally',TUNGGU:'Menunggu tim lain',NEED:'Selisih belum beralasan',AUTO0:'Dihitung 0 saat Submit',LUAR:'Di luar SO ini',...Object.fromEntries(POS.map(([k,l])=>['NO_'+k,`Belum terisi di ${l}`]))};
+const GCOV_LABEL={ALL:'Semua item',EMPTY:'Belum diisi',EMPTY_STOK:'Belum diisi, ada stok',PART:'Sebagian kolom',DONE:'Lengkap',SELISIH:'Selisih',TALLY:'Tally',TUNGGU:'Menunggu tim lain',NEED:'Selisih belum beralasan',AUTO0:'Dihitung 0 saat Submit',LUAR:'Di luar SO ini',...Object.fromEntries(POS.map(([k,l])=>['NO_'+k,`Belum terisi di ${l}`]))};
 let g62State=null; // false = SQL 062 belum ada
 async function g62Rpc(args){
  try{const d=await rpc('so_coverage',args);g62State=true;return d}
  catch(ex){if(!rpcMissing(ex,'so_coverage'))throw ex;g62State=false;state.online=true;return null}
 }
 const gcovPct=(done,total)=>total?Math.floor(100*done/total):0; // 100% hanya bila benar-benar semua
+/* v82: progres = SKU yang sudah diisi dibagi semua SKU, sama seperti v80. SO yang sudah Submit terhitung selesai penuh.
+   Jumlah SKU berstok dari SQL 081 hanya dipakai sebagai keterangan sisa di kartu "Belum diisi". */
+const gcovBase=x=>({f:x.total-x.kosong,t:x.total,isi:x.isi});
+const gcovSubKosong=(x,lain)=>{if(state.cov.tab!=='GRAND'||x.stok==null||!x.kosong)return lain;const k=Number(x.stok)-Number(x.stok_isi);return `${n(k)} di antaranya ada stok ${k&&canManage()?'<button class="link-btn" data-act="gcov-filter" data-v="EMPTY_STOK">Lihat</button>':''}`};
 // Satu baris ringkasan: tim / semua tim, jumlah SKU, progres, lalu progres tiap posisi hitung.
 function gcovRowHTML(t,g,run,canMark,extra=''){
- const on=g.team===t.key,done=t.total-t.kosong,p=t.fin?100:gcovPct(done,t.total),nm=escapeHTML(t.key?(t.name||'Tanpa tim'):t.label||'Semua tim');
+ const on=g.team===t.key,done=t.total-t.kosong,B=gcovBase(t),p=t.fin?100:gcovPct(B.f,B.t),nm=escapeHTML(t.key?(t.name||'Tanpa tim'):t.label||'Semua tim');
  const cell=([k,l])=>{
   if(t.pos.length&&!t.pos.includes(k))return `<span class="gcov-pos off"><small>${l}</small><b>—</b></span>`;
-  const f=Number(t.isi[k])||0,q=t.fin||t.posFin?.[k]?100:gcovPct(f,t.total),sel=on&&g.filter==='NO_'+k;
-  return `<button class="gcov-pos ${sel?'on':''}" data-act="gcov-pos" data-key="${escapeHTML(t.key)}" data-pos="${k}" aria-pressed="${sel}" title="Lihat SKU yang belum terisi di ${l}"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(t.total)}</span></button>`};
+  const f=Number(B.isi[k])||0,q=t.fin||t.posFin?.[k]?100:gcovPct(f,B.t),sel=on&&g.filter==='NO_'+k;
+  return `<button class="gcov-pos ${sel?'on':''}" data-act="gcov-pos" data-key="${escapeHTML(t.key)}" data-pos="${k}" aria-pressed="${sel}" title="Lihat SKU yang belum terisi di ${l}"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(B.t)}</span></button>`};
  return `<div class="gcov-row ${t.key?'':'all'} ${on?'on':''}">
   <button class="gcov-main" data-act="gcov-team" data-key="${escapeHTML(t.key)}" aria-pressed="${on}"><span class="gcov-tt"><b>${nm}</b><b class="${p===100?'pt-ok':''}">${run?p+'%':''}</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>
@@ -3364,8 +3399,8 @@ function schHTML(){
  if(!run.length)return '';
  const grand=c.tab==='GRAND',now=run.some(x=>['COUNTING','RECOUNT'].includes(x.status)),canOpen=x=>(g.open||[]).some(r=>r.id===x.id);
  const row=(x,all)=>{
-  const on=!all&&g.cycle===x.id,done=x.total-x.kosong,p=x.fin?100:gcovPct(done,x.total);
-  const pos=([k,l])=>{const f=Number(x.isi[k])||0,q=x.fin?100:gcovPct(f,x.total);return `<span class="gcov-pos"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(x.total)}</span></span>`};
+  const on=!all&&g.cycle===x.id,done=x.total-x.kosong,B=gcovBase(x),p=x.fin?100:gcovPct(B.f,B.t);
+  const pos=([k,l])=>{const f=Number(B.isi[k])||0,q=x.fin?100:gcovPct(f,B.t);return `<span class="gcov-pos"><small>${l}</small><b class="${q===100?'pt-ok':''}">${q}%</b><span>${n(f)} / ${n(B.t)}</span></span>`};
   const inner=`<span class="gcov-tt"><b>${all?`Semua Grand SO (${n(x.so)} SO)`:escapeHTML(no.get(x.id)||`SO ${fmtDate(x.planned_date)}`)}</b><b class="${p===100?'pt-ok':''}">${p}%</b></span>
    <span class="bar"><span style="width:${p}%"></span></span>${all?'':`<span class="sch-st">${chip(x.status,CYC_LAB[x.status]||'Approved')}${x.fin&&x.status!=='APPROVED'?'<small class="pt-ok">✓ semua tim selesai</small>':''}</span>`}
    <small><b>${n(x.total)} SKU</b> · ${n(done)} diisi · ${n(x.kosong)} belum</small>${x.dinilai?`<small class="gcov-acc">Akurasi: SKU <b class="${accCls(accOf67(x))}">${accP(x)}</b> (${n(x.tally)} / ${n(x.dinilai)} item)${x.qty==null?'':` · QTY <b class="${accCls(x.qty)}">${PA(x.qty)}</b>`}${x.sys==null?'':` (selisih ${n(x.abs)} / ${n(x.sys)} pcs)`}</small>`:''}`;
@@ -3395,6 +3430,7 @@ async function showGrandAll({live,stale,list,head,store}){
  if(s78State!==false&&d.status==='COUNTING')covLiveStart('ALL');else covLiveStop();
  const no=new Map([...(g.peers||[]),...(g.open||[])].map(r=>[r.id,r.no])),nm=x=>no.get(x.id)||`Grand SO ${fmtDate(x.planned_date)}`;
  const so=d.so.map(x=>({...x,key:x.id,name:nm(x),pos:[],acc:x})).sort((a,b)=>a.name.localeCompare(b.name)),a=d.semua,done=a.total-a.kosong,p=a.fin?100:gcovPct(done,a.total),pick=so.find(x=>x.key===g.team);
+ const sub82=so.filter(x=>['SUBMITTED','APPROVED'].includes(x.status)).length;
  const buka=new Set(list.map(r=>r.id)),sch=list.filter(r=>r.status==='SCHEDULED').length,cnt={...d.summary,LUAR:d.luar};
  const num=(l,v,sub,cls='')=>`<div class="gcov-num ${cls}"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
@@ -3404,14 +3440,14 @@ async function showGrandAll({live,stale,list,head,store}){
  $('#content').innerHTML=head(`${gcovCycleHTML(list,g,'Grand SO',true)}
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card" id="gcovAll">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?(nb64State!==false&&list.some(r=>r.status==='COUNTING')?'<button class="link-btn" data-act="nb-all-so">Lihat &amp; masukkan</button>':'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>'):''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`,'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?(nb64State!==false&&list.some(r=>r.status==='COUNTING')?'<button class="link-btn" data-act="nb-all-so">Lihat &amp; masukkan</button>':'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>'):''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO${sub82?`, ${n(sub82)} sudah Submit`:''}`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),gcovSubKosong(a,`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`),'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
   ${accHTML({semua:a,menunggu:d.menunggu,at:d.at,version:d.version},d)}
   <h4 class="gcov-h">Progres per SO Schedule dan posisi hitung <small class="muted">klik SO untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi</small></h4>
   <div class="gcov-rows">${[{...a,key:'',label:`Semua Grand SO (${n(so.length)} SO)`,pos:[],acc:a},...so].map(row).join('')}</div>
   ${sch?`<p class="small muted">${n(sch)} Grand SO masih terjadwal dan belum ikut dijumlahkan.</p>`:''}${Number(d.dobel)?`<p class="small muted">${n(d.dobel)} SKU ada di lebih dari satu Grand SO, jadi dihitung di setiap SO tersebut. ${canManage()&&s80State!==false?'<button class="link-btn" data-act="dobel-open">Periksa &amp; rapikan</button>':''}</p>`:''}
   <h4 class="gcov-h">Daftar SKU · ${pick?escapeHTML(pick.name):'Semua Grand SO'}${g.filter.startsWith('NO_')||g.filter==='LUAR'?` · ${GCOV_LABEL[g.filter]}`:''}</h4>
   <div class="cov-tiles">${tile('ALL','')}${tile('EMPTY','a')}${tile('PART','b')}${tile('DONE','g')}${tile('SELISIH','o')}</div>
-  <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${['TALLY','TUNGGU','AUTO0','LUAR'].map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
+  <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${[...(canManage()&&a.stok!=null?['EMPTY_STOK']:[]),'TALLY','TUNGGU','AUTO0','LUAR'].map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
    ${pick||g.filter!=='ALL'?btn('Tampilkan semua SKU','gcov-reset','ghost sm'):''}</div>
   <div class="tablewrap"><table class="gcov-table"><thead><tr><th>Item &amp; Warna</th><th>Status</th><th>SO / Tim</th><th>Hitungan</th><th class="num">Total</th></tr></thead><tbody>
   ${d.items.map(x=>`<tr data-gsku="${escapeHTML(x.sku)}"><td class="nm">${nameBadge(x.name,x.category)}</td><td>${st(x)}</td><td class="small">${x.so?`<span class="mono" style="white-space:nowrap">${escapeHTML(no.get(x.so)||'Grand SO')}</span>${x.team?` <span class="team-tag">${escapeHTML(x.team)}</span>`:''}`:'<span class="muted">—</span>'}</td><td class="small">${gcovQty(x)}</td><td class="num">${x.total==null?'—':n(x.total)}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">Tidak ada item "${GCOV_LABEL[g.filter]}"${g.search?` dengan nama "${escapeHTML(g.search)}"`:''}.</td></tr>`}
@@ -3476,7 +3512,7 @@ async function showGrandCov({live=false}={}){
  const s=d.summary,team=d.teams.find(t=>t.key===g.team),run=d.status!=='SCHEDULED',done=d.total-d.kosong,p=allFin?100:gcovPct(done,d.total);
  const cnt={...s,LUAR:d.luar},s0={PART:d.total-d.kosong-d.lengkap};
  const tile=(v,cls)=>`<button class="cov-tile ${cls} ${g.filter===v?'on':''}" data-act="gcov-filter" data-v="${v}" aria-pressed="${g.filter===v}"><small>${GCOV_LABEL[v]}</small><b>${n(cnt[v])}</b></button>`;
- const more=['TALLY',...(acc?['TUNGGU']:[]),...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
+ const more=[...(grand&&canManage()&&d.stok!=null?['EMPTY_STOK']:[]),'TALLY',...(acc?['TUNGGU']:[]),...(c.tab==='GRAND'?['AUTO0']:[]),'LUAR'];
  const num=(l,v,sub,cls='')=>`<div class="gcov-num ${cls}"><small>${l}</small><b>${v}</b><span>${sub}</span></div>`;
  const luarBtn=Number(d.luar)>0&&nb64State!==false?`<button class="link-btn" data-act="nb-open" data-id="${escapeHTML(g.cycle)}">Lihat${['SCHEDULED','COUNTING'].includes(d.status)?' &amp; tambahkan':''}</button>`:'';
  const qty=x=>{const f=POS.filter(([k])=>x[k]!=null&&Number(x[k])!==0).map(([k,l])=>`${l} <b>${n(x[k])}</b>`);return f.join(' · ')||(POS.some(([k])=>x[k]!=null)?'0':'—')};
@@ -3486,11 +3522,11 @@ async function showGrandCov({live=false}={}){
  $('#content').innerHTML=head(`${gcovCycleHTML(list,g,tl,banyak)}
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`<div id="covSch">${schHTML()}</div>
  <div class="card">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?`${n(s0.PART)} SKU baru sebagian kolom`:'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?gcovSubKosong(d,`${n(s0.PART)} SKU baru sebagian kolom`):'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
   ${canMark&&allFin?notSubmittedHTML(btn('Buka Counting','count-open','primary',{store:c.store,cycle:g.cycle})):''}
   ${run&&grand?accHTML(acc,d):''}
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
-  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,fin:allFin,posFin,acc:acc?.semua},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
+  <div class="gcov-rows">${[{key:'',name:'',pos:[],total:d.total,kosong:d.kosong,selisih:d.selisih,isi:d.isi,stok:d.stok,stok_isi:d.stok_isi,isi_stok:d.isi_stok,fin:allFin,posFin,acc:acc?.semua},...d.teams].map(t=>gcovRowHTML(t,g,run,canMark)).join('')}</div>
   ${d.teams.length?'':'<p class="small muted">SO ini tidak dibagi per tim. Pembagian diatur di Create Schedule (Bagi per Tim / POS) atau lewat Bagi kolom per tim di Counting.</p>'}
   <h4 class="gcov-h">Daftar SKU${team?` · ${escapeHTML(team.name||'Tanpa tim')}`:''}${g.filter.startsWith('NO_')?` · ${GCOV_LABEL[g.filter]}`:''}</h4>
   <div class="cov-tiles">${tile('ALL','')}${tile('EMPTY','a')}${tile('PART','b')}${tile('DONE','g')}${tile('SELISIH','o')}</div>
@@ -4147,8 +4183,10 @@ async function showBA(){
     ${useSel?act('Bersihkan dari database','clean',cnt.clean,'danger'):''}
    </div>
   </div>
+  <div id="baTrace" class="no-print"></div>
   ${monthFolders('ba',rows,x=>mfKeyTs(x.created_at),g=>baTableHTML(g,b,allOn),g=>`${n(g.length)} BA`)||'<div class="empty">Tidak ada BA pada filter ini.</div>'}
  </div>`;
+ if(role!=='store'&&(!b.hasMeta||typeTabs().ba==='GRAND'))silently(()=>paintTrace('#baTrace','BA')).catch(()=>{});
 }
 // Tabel BA untuk satu folder bulan.
 function baTableHTML(g,b,allOn){return `<div class="tablewrap"><table><thead><tr><th><input type="checkbox" data-change="ba-pick-all" ${allOn?'checked':''}/></th><th>No BA</th><th>Toko</th><th>Dibuat</th><th>SPV</th><th>Manager</th><th>Adjust</th><th>Export</th><th>Aksi</th></tr></thead><tbody>
@@ -4297,22 +4335,77 @@ CHG['ba-reason']=el=>{
  baReasonPending.add(task);
  return task.finally(()=>baReasonPending.delete(task));
 };
+/* ---------- v82: beberapa BA Grand SO satu toko menjadi satu BA utuh, dengan rincian per PIC ---------- */
+let baRinciState=null; // false = SQL 082 belum dijalankan
+async function baRinci(ids){
+ if(baRinciState!==false)try{const r=await rpc('ba_rinci',{p_bas:ids});baRinciState=true;return new Map(r.map(x=>[x.id,x]))}
+ catch(ex){if(!rpcMissing(ex,'ba_rinci'))throw ex;baRinciState=false;state.online=true}
+ throw Error('Jalankan SQL 202612300082_posisi_so_dan_ba_gabungan.sql di Supabase dulu untuk menggabungkan BA Grand SO.');
+}
+async function baLogo(){try{const r=await fetch('logo.png');if(!r.ok)return '';const b=await r.blob();return await new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(String(f.result));f.onerror=()=>ok('');f.readAsDataURL(b)})}catch(e){return ''}}
+function baHitung(lines){
+ const s={total_skus:lines.length,tally_count:0,variance_count:0,sys_qty:0,abs_qty:0,net_qty:0,missing_value:0,surplus_value:0};
+ for(const l of lines){const d=Number(l.diff_qty)||0,c=Number(l.unit_cost)||0;d===0?s.tally_count++:s.variance_count++;s.sys_qty+=Number(l.system_qty)||0;s.abs_qty+=Math.abs(d);s.net_qty+=d;if(d<0)s.missing_value-=d*c;else s.surplus_value+=d*c}
+ return s;
+}
+function baGabungHTML(docs,rinci,logo){
+ const L=[],h0=docs[0].header,uniq=a=>[...new Set(a.filter(Boolean))],items=docs.map(d=>({h:d.header,s:d.summary||{},r:rinci.get(d.header.id)})).sort((a,b)=>String(a.r.no).localeCompare(String(b.r.no)));
+ items.forEach(x=>x.r.lines.forEach(l=>L.push({...l,no:x.r.no})));
+ L.sort((a,b)=>Math.abs(b.diff_qty)-Math.abs(a.diff_qty)||String(a.item_name).localeCompare(String(b.item_name)));
+ const s={};for(const k of ['total_skus','tally_count','variance_count','sys_qty','abs_qty','net_qty','missing_value','surplus_value'])s[k]=items.reduce((t,x)=>t+(Number(x.s[k])||0),0);
+ const ac=baAcc(s),grp=new Map();for(const l of L){const k=l.no+'\u0001'+l.pic;if(!grp.has(k))grp.set(k,[]);grp.get(k).push(l)}
+ const pics=[...grp].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>{const [no,pic]=k.split('\u0001');return{no,pic,s:baHitung(v)}});
+ const times=a=>{const t=uniq(a).sort();return !t.length?'—':fmtDT(t[0])===fmtDT(t[t.length-1])?fmtDT(t[0]):`${fmtDT(t[0])} s.d. ${fmtDT(t[t.length-1])}`};
+ const sku=new Map();L.forEach(l=>sku.set(l.sku,(sku.get(l.sku)||0)+1));const dobel=[...sku.values()].filter(x=>x>1).length;
+ const sign=(at,nm,empty)=>{const ok=items.filter(x=>x.h[at]),by=new Map();ok.forEach(x=>{const k=x.h[nm]||'';if(!by.has(k))by.set(k,[]);by.get(k).push(x.h[at])});
+  return [...by].map(([k,t])=>`<b>${escapeHTML(k)}</b><small>Ditandatangani secara elektronik · ${fmtDT(t.sort()[t.length-1])}${ok.length<items.length||by.size>1?` · ${n(t.length)} dari ${n(items.length)} BA`:''}</small>`).join('')+(ok.length<items.length?`<i class="muted">${empty}${ok.length?`: ${n(items.length-ok.length)} BA`:''}</i>`:'')};
+ const adj=items.filter(x=>x.h.adj_at);
+ return `<article class="ba-doc bag"><header class="ba-head">${logo?`<img src="${logo}" alt=""/>`:''}<div><h2>BERITA ACARA STOCK OPNAME - GRAND</h2><p class="mono">${items.map(x=>escapeHTML(x.h.ba_no)).join(' · ')}</p></div></header>
+  <table class="ba-meta"><tr><td>Toko</td><td>${escapeHTML(h0.store_name)} (${escapeHTML(h0.store_code)})</td><td>Tanggal SO</td><td>${times(items.map(x=>x.h.started_at))}</td></tr>
+  <tr><td>Dibuat oleh</td><td>${uniq(items.map(x=>x.h.created_name)).map(escapeHTML).join(', ')}</td><td>Tanggal BA</td><td>${times(items.map(x=>x.h.created_at))}</td></tr>
+  <tr><td>Gabungan</td><td>${n(items.length)} Grand SO</td><td>PIC</td><td>${uniq(pics.map(x=>x.pic)).map(escapeHTML).join(', ')}</td></tr></table>
+  <p class="ba-text">Telah dilakukan stock opname pada toko tersebut, dengan hasil keseluruhan sebagai berikut:</p>
+  <table class="ba-sum"><tbody>
+   <tr><td>Total Item dihitung</td><td class="num">${n(s.total_skus)}</td><td>Item sesuai sistem</td><td class="num">${n(s.tally_count)}</td></tr>
+   <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
+   <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
+   <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
+   <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}</td></tr></tbody></table>
+  <p class="ba-text"><b>Hasil per PIC</b></p>
+  <table class="bag-pic"><thead><tr><th>PIC</th><th>SO</th><th class="num">Item</th><th class="num">Sesuai</th><th class="num">Selisih</th><th class="num">Akurasi SKU</th><th class="num">Stok sistem</th><th class="num">Selisih qty</th><th class="num">Net</th><th class="num">Akurasi QTY</th></tr></thead><tbody>
+  ${pics.map(x=>{const c=baAcc(x.s);return `<tr><td><b>${escapeHTML(x.pic)}</b></td><td class="mono">${escapeHTML(x.no)}</td><td class="num">${n(x.s.total_skus)}</td><td class="num">${n(x.s.tally_count)}</td><td class="num">${n(x.s.variance_count)}</td><td class="num"><b>${c.sku}</b></td><td class="num">${n(x.s.sys_qty)}</td><td class="num">${n(x.s.abs_qty)}</td><td class="num">${signed(x.s.net_qty)}</td><td class="num"><b>${c.qty}</b></td></tr>`}).join('')}
+  <tr class="bag-total"><td colspan="2">Total</td><td class="num">${n(s.total_skus)}</td><td class="num">${n(s.tally_count)}</td><td class="num">${n(s.variance_count)}</td><td class="num">${ac.sku}</td><td class="num">${n(s.sys_qty)}</td><td class="num">${n(s.abs_qty)}</td><td class="num">${signed(s.net_qty)}</td><td class="num">${ac.qty}</td></tr></tbody></table>
+  ${dobel?`<p class="ba-text">Catatan: ${n(dobel)} SKU tercatat di lebih dari satu SO, jadi dihitung di setiap SO tersebut.</p>`:''}
+  <p class="ba-text">Daftar seluruh item yang dihitung pada Grand SO (${n(L.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan:</p>
+  <table class="bag-lines"><colgroup><col style="width:31%"/><col style="width:14%"/><col style="width:8%"/><col style="width:8%"/><col style="width:8%"/><col style="width:31%"/></colgroup><thead><tr><th>Nama item</th><th>PIC</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
+  ${L.map(l=>`<tr${Number(l.diff_qty)===0?' class="ba-tally"':''}><td>${escapeHTML(l.item_name)}</td><td>${escapeHTML(l.pic)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0?'0':signed(l.diff_qty)}</td><td>${escapeHTML(l.reason||'—')}</td></tr>`).join('')}</tbody></table>
+  <div class="ba-sign"><div><span>SPV Toko</span><div class="ba-stamp">${sign('spv_at','spv_name','Belum ditandatangani')}</div></div><div><span>Manager</span><div class="ba-stamp">${sign('mgr_at','mgr_name','Belum disetujui')}</div></div></div>
+  ${adj.length?`<p class="ba-adjnote">Sudah di-adjust di sistem: ${n(adj.length)} dari ${n(items.length)} BA</p>`:''}</article>`;
+}
+const BAG_CSS='.bag{max-width:920px;margin:0 auto}.bag .ba-head img{width:60px;height:60px;object-fit:contain}.bag .ba-head h2{letter-spacing:.04em}.bag .ba-meta td{padding:3px 6px;vertical-align:top}.bag .ba-meta td:nth-child(odd){color:#555;white-space:nowrap}.bag .ba-sum td.num{font-weight:700;white-space:nowrap}.bag .ba-sum small{color:#555}.bag-pic,.bag-lines{font-size:11.5px}.bag-pic th,.bag-lines th{color:#4338ca;background:#faf5ff;font-size:10.5px;text-transform:uppercase}.bag-pic th.num,.bag-lines th.num{text-align:right}.bag-pic .mono{white-space:nowrap;font-size:10.5px}.bag-total td{font-weight:700;background:#f8fafc}.bag-lines{table-layout:fixed}.bag-lines td{border-width:0 0 1px;border-color:#eef0f4;vertical-align:top;overflow-wrap:anywhere}.bag-lines th{border-width:0 0 1px}.bag-lines .ba-tally td{color:#475569}.bag thead{display:table-header-group}.muted{color:#6b7280}@media print{body{margin:0}}';
 // Unduh BA (lengkap, semua item selisih) sebagai satu file HTML. Dibuat di browser, tidak disimpan di server.
 async function baDownload(ids){
  await baFlushReasons();
  if(!ids.length){toast('Pilih BA dulu.',true);return}
  const docs=await rpc('ba_export',{p_bas:ids});
  const css='body{font-family:system-ui,Arial,sans-serif;color:#111;margin:24px;font-size:12.5px}table{width:100%;border-collapse:collapse}td,th{padding:5px 8px;border:1px solid #d1d5db;text-align:left}th{background:#f5f3ff}.num{text-align:right}.mono{font-family:monospace}.ba-head{display:flex;align-items:center;gap:14px;border-bottom:2px solid #111;padding-bottom:12px}.ba-head h2{margin:0;font-size:18px}.ba-meta td{border:0}.ba-sum td{border-color:#999}.ba-sign{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}.ba-sign>div{border:1px solid #d1d5db;border-radius:8px;padding:12px;min-height:90px}.ba-stamp{margin-top:8px;display:grid;gap:2px}.ba-stamp small{color:#6b7280}.ba-text{margin:10px 0}.ba-sku-correction{border:1px solid #d97706;padding:8px 10px;margin:10px 0;font-size:11px;background:#fffbeb}.ba-adjnote{color:#065f46}.ba-doc{border:0;padding:0;max-width:none}.ba-lines table{table-layout:fixed;width:100%}.ba-lines td,.ba-lines th{padding:5px 5px;vertical-align:top}.ba-lines th{font-size:10.5px;letter-spacing:0}.ba-lines td:first-child{overflow-wrap:anywhere}.ba-lines col:nth-child(1){width:34%}.ba-lines col:nth-child(2){width:9%}.ba-lines col:nth-child(3){width:9%}.ba-lines col:nth-child(4){width:7%}.ba-lines col:nth-child(5){width:41%}.ba-item-name{overflow-wrap:break-word;vertical-align:top}.ba-reason-cell{overflow-wrap:anywhere;white-space:pre-wrap;vertical-align:top}.ba-page{break-after:page;margin-bottom:24px}.ba-page:last-child{break-after:auto}tr{break-inside:avoid}';
- const allMap=await baAllLines(ids);
- const body=docs.map(d=>{const all=allMap.get(d.header.id);return `<section class="ba-page">${baArticle(d.header,d.summary,all||d.lines,all?all.length:(d.summary.variance_count||0),true,false,!!all).replace(/<img[^>]*>/,'')}</section>`}).join('');
- const title=docs.length===1?docs[0].header.ba_no:`BA gabungan ${docs.length} BA`;
- const html=`<!doctype html><html lang="id"><head><meta charset="utf-8"/><title>${escapeHTML(title)}</title><style>${css}</style></head><body>${body}</body></html>`;
- const fname=docs.length===1?docs[0].header.ba_no.replace(/[\/\\]+/g,'-')+'.html':`BA_GABUNGAN_${iso(new Date())}_${docs.length}BA.html`;
+ // v82: BA Grand dari toko yang sama digabung menjadi satu BA. Partial dan BA tunggal tetap satu per satu.
+ const jenis=new Map((baState().all||[]).map(x=>[x.id,x.so_type])),perToko=new Map();
+ docs.forEach(d=>{if(jenis.get(d.header.id)==='GRAND'){const k=d.header.store_code;if(!perToko.has(k))perToko.set(k,[]);perToko.get(k).push(d)}});
+ const gabung=[...perToko.values()].filter(g=>g.length>1),masuk=new Set(gabung.flat().map(d=>d.header.id)),sisa=docs.filter(d=>!masuk.has(d.header.id));
+ const rinci=masuk.size?await baRinci([...masuk]):null,logo=await baLogo();
+ if(rinci&&[...masuk].some(id=>!rinci.has(id)))throw Error('Sebagian BA tidak bisa dibaca. Muat ulang daftar BA lalu coba lagi.');
+ const allMap=await baAllLines(sisa.map(d=>d.header.id));
+ const body=gabung.map(g=>`<section class="ba-page">${baGabungHTML(g,rinci,logo)}</section>`).join('')+sisa.map(d=>{const all=allMap.get(d.header.id);return `<section class="ba-page">${baArticle(d.header,d.summary,all||d.lines,all?all.length:(d.summary.variance_count||0),true,false,!!all).replace(/<img[^>]*>/,'')}</section>`}).join('');
+ const satu=gabung.length===1&&!sisa.length?gabung[0]:null;
+ const title=docs.length===1?docs[0].header.ba_no:satu?`BA Grand SO ${satu[0].header.store_name}`:`BA gabungan ${docs.length} BA`;
+ const html=`<!doctype html><html lang="id"><head><meta charset="utf-8"/><title>${escapeHTML(title)}</title><style>${css}${gabung.length?BAG_CSS:''}</style></head><body>${body}</body></html>`;
+ const fname=docs.length===1?docs[0].header.ba_no.replace(/[\/\\]+/g,'-')+'.html':satu?`BA_GRAND_${satu[0].header.store_code}_${iso(new Date())}_${docs.length}SO.html`:`BA_GABUNGAN_${iso(new Date())}_${docs.length}BA.html`;
  const u=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
  const a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(u),1000);
  await rpc('ba_mark_exported',{p_bas:ids});
- toast(`${n(docs.length)} BA diunduh dan ditandai sudah diekspor.`);
+ toast(gabung.length?`${n(masuk.size)} BA Grand digabung menjadi ${n(gabung.length)} BA utuh${sisa.length?`, ${n(sisa.length)} BA lain tetap terpisah`:''}. Semua ditandai sudah diekspor.`:`${n(docs.length)} BA diunduh dan ditandai sudah diekspor.`);
 }
 // CSV adjust untuk Moka: No BA, Item Name, Qty Selisih (hanya item yang selisih). Satu file gabungan.
 function baAdjNote(h){
