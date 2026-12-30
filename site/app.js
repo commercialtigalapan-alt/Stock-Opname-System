@@ -2,7 +2,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v079';
+export const APP_VERSION='20261230-v080';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -34,7 +34,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','add_items','put_items','team_done','start','start_cycle','start_cycle_checked','submit','submit_free','reason_all','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','put_items','grand_dobel','team_done','start','start_cycle','start_cycle_checked','submit','submit_free','reason_all','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -3404,11 +3404,11 @@ async function showGrandAll({live,stale,list,head,store}){
  $('#content').innerHTML=head(`${gcovCycleHTML(list,g,'Grand SO',true)}
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card" id="gcovAll">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>':''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`,'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?(nb64State!==false&&list.some(r=>r.status==='COUNTING')?'<button class="link-btn" data-act="nb-all-so">Lihat &amp; masukkan</button>':'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>'):''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`,'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
   ${accHTML({semua:a,menunggu:d.menunggu,at:d.at,version:d.version},d)}
   <h4 class="gcov-h">Progres per SO Schedule dan posisi hitung <small class="muted">klik SO untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi</small></h4>
   <div class="gcov-rows">${[{...a,key:'',label:`Semua Grand SO (${n(so.length)} SO)`,pos:[],acc:a},...so].map(row).join('')}</div>
-  ${sch?`<p class="small muted">${n(sch)} Grand SO masih terjadwal dan belum ikut dijumlahkan.</p>`:''}${Number(d.dobel)?`<p class="small muted">${n(d.dobel)} SKU ada di lebih dari satu Grand SO, jadi dihitung di setiap SO tersebut.</p>`:''}
+  ${sch?`<p class="small muted">${n(sch)} Grand SO masih terjadwal dan belum ikut dijumlahkan.</p>`:''}${Number(d.dobel)?`<p class="small muted">${n(d.dobel)} SKU ada di lebih dari satu Grand SO, jadi dihitung di setiap SO tersebut. ${canManage()&&s80State!==false?'<button class="link-btn" data-act="dobel-open">Periksa &amp; rapikan</button>':''}</p>`:''}
   <h4 class="gcov-h">Daftar SKU · ${pick?escapeHTML(pick.name):'Semua Grand SO'}${g.filter.startsWith('NO_')||g.filter==='LUAR'?` · ${GCOV_LABEL[g.filter]}`:''}</h4>
   <div class="cov-tiles">${tile('ALL','')}${tile('EMPTY','a')}${tile('PART','b')}${tile('DONE','g')}${tile('SELISIH','o')}</div>
   <div class="cov-more"><label class="small muted" for="gcovMore">Filter lain</label><select id="gcovMore" class="input select" data-change="gcov-more"><option value="">Pilih…</option>${['TALLY','TUNGGU','AUTO0','LUAR'].map(v=>`<option value="${v}" ${g.filter===v?'selected':''}>${GCOV_LABEL[v]} (${n(cnt[v])})</option>`).join('')}</select>
@@ -3573,12 +3573,14 @@ async function nb64Rpc(name,args){
 }
 const NB_WHY={COCOK:'Sesuai pembagian',TANPA_KATEGORI:'Kategori kosong di Moka',KATEGORI:'Kategorinya tidak dipilih',WARNA:'Warnanya tidak dipilih',TERKUNCI:'Terkunci putaran Partial',SO_LAIN:'Sudah di SO lain'};
 const nbOut=w=>['TANPA_KATEGORI','KATEGORI','WARNA'].includes(w);
-async function nbOutOpen(id,d){
- const name=nbSoName(d),teams=d.teams||[],sub=`${escapeHTML(labelStore(d.store_code))} · ${name}`,can=x=>d.open&&(x.why==='COCOK'||nbOut(x.why));
- if(!d.total){nbModal('nbAdd','Barang baru',sub,'<div class="note info">Semua item inventory toko sudah ada di SO ini. Bila ada barang yang tidak terbaca, periksa dengan Cek barang.</div>',btn('Cek barang','nb-check','outline',{store:d.store_code,so:d.so_type}));return}
+// sos = pilihan SO tujuan bila dibuka dari "Semua Grand SO"
+async function nbOutOpen(id,d,sos=null){
+ const name=nbSoName(d),teams=d.teams||[],sub=`${escapeHTML(labelStore(d.store_code))} · ${sos?'Semua Grand SO':name}`,can=x=>d.open&&(x.why==='COCOK'||nbOut(x.why));
+ if(!d.total){nbModal('nbAdd','Barang baru',sub,`<div class="note info">${d.di_lain?'Semua item inventory toko sudah ada di Grand SO yang berjalan.':'Semua item inventory toko sudah ada di SO ini.'} Bila ada barang yang tidak terbaca, periksa dengan Cek barang.</div>`,btn('Cek barang','nb-check','outline',{store:d.store_code,so:d.so_type}));return}
  const picked=new Map(d.items.filter(x=>d.open&&x.why==='COCOK').map(x=>[x.sku,x]));let list=d.items,found=d.found;
  const ov=nbModal('nbAdd',`${n(d.total)} item belum masuk SO`,sub,
   `${d.open?'<p class="small muted">Centang item yang ikut dihitung. Hitungan yang sudah diisi tidak berubah.</p>':'<div class="note warning">SO ini sudah di-Submit, jadi item tidak bisa ditambahkan lagi.</div>'}
+  ${d.di_lain?`<p class="small muted">${n(d.di_lain)} item lain tidak ditawarkan karena sudah ada di Grand SO yang lain.</p>`:''}${sos?.length>1?`<label class="nb-team">Masukkan ke SO <select id="nbSo" class="input select">${sos.map(s=>`<option value="${escapeHTML(s.id)}" ${s.id===id?'selected':''}>${escapeHTML(s.no)}</option>`).join('')}</select></label>`:''}
   ${d.total>12?'<form class="toolbar" id="nbFind"><input id="nbFindQ" class="input grow" maxlength="120" placeholder="Cari nama atau kategori" autocomplete="off"/><button class="btn outline">Cari</button></form>':''}
   ${d.open?'<label class="nb-all"><input type="checkbox" id="nbAll"/> <b>Pilih semua yang tampil</b></label>':''}<div id="nbList"></div>`,
   d.open?`${teams.length?`<label class="nb-team" hidden>Tim untuk item di luar pembagian <select id="nbTeam" class="input select"><option value="">Pilih tim</option>${teams.map(t=>`<option>${escapeHTML(t)}</option>`).join('')}</select></label>`:''}<button class="btn primary" id="nbSave">Masukkan ke SO</button>`:'');
@@ -3586,7 +3588,7 @@ async function nbOutOpen(id,d){
  const paint=()=>{
   const ok=list.filter(can),k=ok.filter(x=>picked.has(x.sku)).length,all=$('#nbAll');
   if(all){all.checked=!!ok.length&&k===ok.length;all.indeterminate=k>0&&k<ok.length;all.disabled=!ok.length}
-  if(save){const t=ov.querySelector('.nb-team');if(t)t.hidden=![...picked.values()].some(x=>nbOut(x.why));save.disabled=!picked.size;save.textContent=`Masukkan ${n(picked.size)} item ke SO`}
+  if(save){const t=$('#nbTeam')?.closest('label');if(t)t.hidden=![...picked.values()].some(x=>nbOut(x.why));save.disabled=!picked.size;save.textContent=`Masukkan ${n(picked.size)} item ke SO`}
  };
  const draw=()=>{
   $('#nbList').innerHTML=`${found>list.length?`<p class="small muted">Tampil ${n(list.length)} dari ${n(found)} item. Cari nama atau kategori untuk mempersempit.</p>`:''}${list.map(x=>`<label class="nb-item"><div>${can(x)?`<input type="checkbox" name="nbSku" value="${escapeHTML(x.sku)}" ${picked.has(x.sku)?'checked':''}/> `:''}<b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')} · stok sistem ${n(x.ending)}</small></div><div class="small">${x.why==='COCOK'?(x.team?'Masuk ke '+escapeHTML(x.team):NB_WHY.COCOK):NB_WHY[x.why]||''}</div></label>`).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>'}`;
@@ -3594,6 +3596,7 @@ async function nbOutOpen(id,d){
  };
  draw();
  ov.querySelector('#nbFind')?.addEventListener('submit',async e=>{e.preventDefault();const q=$('#nbFindQ').value.trim();try{const r=await nb64Rpc('out_items',{p_cycle:id,p_search:q});if(r&&ov.isConnected&&$('#nbFindQ').value.trim()===q){list=r.items;found=r.found;draw()}}catch(ex){toast(ex.message,true)}});
+ $('#nbSo')?.addEventListener('change',async e=>{const to=e.target.value;e.target.disabled=true;try{const r=await nb64Rpc('out_items',{p_cycle:to,p_search:''});if(r&&ov.isConnected){ov.remove();await nbOutOpen(to,r,sos)}}catch(ex){toast(ex.message,true);e.target.value=id;e.target.disabled=false}});
  ov.addEventListener('change',e=>{
   const put=(x,on)=>on?picked.set(x.sku,x):picked.delete(x.sku);
   if(e.target.id==='nbAll')list.filter(can).forEach(x=>put(x,e.target.checked));
@@ -3606,7 +3609,7 @@ async function nbOutOpen(id,d){
   if(teams.length&&!team&&[...picked.values()].some(x=>nbOut(x.why))){toast('Pilih tim untuk item di luar pembagian.',true);$('#nbTeam').focus();return}
   save.disabled=true;
   try{const o=await nb64Rpc('put_items',{p_cycle:id,p_skus:[...picked.keys()],p_team:team});
-   ov.remove();toast(`${n(o.added)} item dimasukkan ke ${name}${o.added<picked.size?`. ${n(picked.size-o.added)} lainnya sudah ada di SO`:''}.`);await refreshDashboard();await render();
+   ov.remove();toast(`${n(o.added)} item dimasukkan ke ${sos?.find(s=>s.id===id)?.no||name}${o.added<picked.size?`. ${n(picked.size-o.added)} lainnya sudah ada di SO`:''}.`);await refreshDashboard();await render();
   }catch(ex){toast(ex.message,true);paint()}
  });
 }
@@ -3648,6 +3651,33 @@ ACT['nb-open']=async el=>{
   try{const o=await nb63Rpc('add_items',{p_cycle:id,p_skus:all?null:boxes.filter(x=>x.checked).map(x=>x.value)});
    ov.remove();toast(`${n(o.added)} barang dimasukkan ke ${name}.`);await refreshDashboard();await render();
   }catch(ex){toast(ex.message,true);paint()}
+ });
+};
+/* ---------- v80: dari "Semua Grand SO": masukkan item yang belum ada di Grand SO mana pun, dan rapikan SKU dobel ---------- */
+let s80State=null; // false = SQL 080 belum dijalankan
+async function s80Dobel(jalan=false){
+ try{const d=await rpc('grand_dobel',{p_store:state.cov.store,p_jalan:jalan});s80State=true;return d}
+ catch(ex){if(!rpcMissing(ex,'grand_dobel'))throw ex;s80State=false;state.online=true;throw Error('Jalankan SQL 202612300080_item_grand_tidak_dobel.sql dulu.')}
+}
+ACT['nb-all-so']=async()=>{
+ const g=state.cov.g,store=state.cov.store,sos=(g.open||[]).filter(r=>soTypeOf(r)==='GRAND'&&r.status==='COUNTING').map(r=>({id:r.id,no:r.no}));
+ if(!sos.length)return;
+ const cocok=await nb63Rpc('new_items_store',{p_store:store}).catch(()=>null)||[];
+ const best=cocok.filter(x=>sos.some(s=>s.id===x.cycle_id)).sort((a,b)=>b.count-a.count)[0]?.cycle_id||sos[0].id;
+ const d=await nb64Rpc('out_items',{p_cycle:best,p_search:''});
+ // SQL 080 belum ada: daftar lama masih memuat item SO lain, jadi cukup tampilkan daftarnya tanpa memasukkan
+ if(!d||d.version<80){Object.assign(g,{filter:'LUAR',offset:0});await showGrandCov();if(d&&canManage())toast('Jalankan SQL 202612300080_item_grand_tidak_dobel.sql dulu untuk memasukkan item dari sini.',true);return}
+ await nbOutOpen(best,d,sos);
+};
+ACT['dobel-open']=async()=>{
+ const d=await s80Dobel(),g=state.cov.g,no=new Map([...(g.peers||[]),...(g.open||[])].map(r=>[r.id,r.no])),nm=x=>escapeHTML(no.get(x)||'Grand SO');
+ const ov=nbModal('dobelBox',`${n(d.dobel)} SKU ada di lebih dari satu Grand SO`,escapeHTML(labelStore(state.cov.store)),
+  `${d.boleh?`<div class="note info"><b>${n(d.boleh)} baris bisa dikeluarkan.</b> Baris ini ditambahkan setelah SO berjalan, masih kosong, dan itemnya tetap ada di Grand SO lain. Angka yang sudah diisi tidak berubah.</div>${d.so.map(x=>`<div class="nb-item"><div><b>${nm(x.id)}</b><small>sisa ${n(x.tetap)} SKU sesudah dirapikan</small></div><div>keluarkan ${n(x.n)}</div></div>`).join('')}<details><summary class="small">Lihat daftar item</summary>${d.items.map(x=>`<div class="nb-item"><div><b>${escapeHTML(x.name)}</b></div><div class="small">${nm(x.so)}</div></div>`).join('')}${d.boleh>d.items.length?`<p class="small muted">Tampil ${n(d.items.length)} pertama.</p>`:''}</details>`:'<div class="note info">Tidak ada baris dobel yang aman dikeluarkan otomatis.</div>'}${d.sisa?`<p class="small muted">${n(d.sisa)} SKU dobel dibiarkan karena sudah ada angkanya atau memang termasuk pembagian beberapa SO.</p>`:''}`,
+  d.boleh?`<button class="btn primary" id="dobelGo">Keluarkan ${n(d.boleh)} baris dobel</button>`:'');
+ $('#dobelGo')?.addEventListener('click',async e=>{
+  const b=e.currentTarget;b.disabled=true;
+  try{const o=await s80Dobel(true);ov.remove();toast(`${n(o.dikeluarkan)} baris dobel dikeluarkan. Hitungan yang sudah diisi tidak berubah.`);await render()}
+  catch(ex){toast(ex.message,true);b.disabled=false}
  });
 };
 ACT['cov-tab']=async el=>{state.cov.tab=el.dataset.v;covClearSelection();await showCoverage()};
