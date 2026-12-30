@@ -27,6 +27,17 @@ jobs:
           echo "{\"version\":\"$VER\",\"built_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > site/version.json
           sed -i -E "s/(app\.js|style\.css)\?v=[^\"]+/\1?v=$VER/g" site/index.html
           cat site/version.json
+      - name: Shrink app.js and style.css (v83)
+        # Hanya salinan yang dipublikasikan yang dikecilkan. Bila langkah ini gagal, file asli tetap dipakai.
+        continue-on-error: true
+        run: |
+          T=$(mktemp -d)
+          npx --yes esbuild@0.28.2 site/app.js --minify --target=es2022 --charset=utf8 --outfile="$T/app.js"
+          npx --yes esbuild@0.28.2 site/style.css --minify --charset=utf8 --outfile="$T/style.css"
+          node --check "$T/app.js"
+          test -s "$T/style.css"
+          cp "$T/app.js" "$T/style.css" site/
+          ls -l site
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site
