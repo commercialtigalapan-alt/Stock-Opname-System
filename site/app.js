@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261230-v083';
+export const APP_VERSION='20261230-v084';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -25,7 +25,8 @@ let calc=null;
 
 /* ---------- helper umum ---------- */
 const escapeHTML=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const n=v=>new Intl.NumberFormat('id-ID').format(Number(v)||0);
+const NF=new Intl.NumberFormat('id-ID'); // v84: dibuat sekali, dulu dibuat ulang untuk setiap angka
+const n=v=>NF.format(Number(v)||0);
 const signed=v=>(Number(v)>0?'+':'')+n(v);
 const P=v=>v===null||v===undefined?'—':new Intl.NumberFormat('id-ID',{maximumFractionDigits:1}).format(Number(v)*100)+'%';
 const rp=(v,sign=false)=>{const x=Number(v)||0;return (x<0?'-':(sign&&x>0?'+':''))+'Rp '+n(Math.abs(x))};
@@ -939,21 +940,25 @@ async function showSchedule(){
  // v52: SO yang sudah selesai (APPROVED) tidak ditampilkan di Create Schedule agar daftar tetap pendek.
  // Riwayatnya tetap ada di Export, Ringkasan SO, dan Berita Acara.
  const show=rows.filter(r=>r.status!=='APPROVED');
+ // v84: Grand dan Partial dipisah seperti di Counting. Pertama dibuka: jenis yang ada jadwalnya, Grand didahulukan.
+ if(!typeTabs().sch)typeTabs().sch=show.length&&!show.some(r=>soTypeOf(r)==='GRAND')?'PARTIAL':'GRAND';
+ const tab=typeTabs().sch,tabNm=tab==='GRAND'?'Grand SO':'Partial SO',shown=byTypeTab('sch',show);
  const open=show.length,doneAll=Number(sum?.so_approved??rows.length-show.length)||0;
  const groups=new Map();
- for(const r of show.slice().sort((a,b)=>(a.planned_date||'').localeCompare(b.planned_date||''))){
+ for(const r of shown.slice().sort((a,b)=>(a.planned_date||'').localeCompare(b.planned_date||''))){
   if(!groups.has(r.store_code))groups.set(r.store_code,{name:r.store_name,rows:[]});
   groups.get(r.store_code).rows.push(r);
  }
  live();$('#content').innerHTML=`${created && rows.some(r=>r.id===created.id)?`<div class="note success schedule-created" role="status">Jadwal berhasil disimpan untuk <b>${escapeHTML(labelStore(created.store))}</b> pada ${fmtDate(created.date)}. Nomor SO: <b>${escapeHTML(rows.find(r=>r.id===created.id)?.no||created.id)}</b>. Folder toko dibuka otomatis.</div>`:created?`<div class="note warning schedule-created" role="status">Pembuatan jadwal telah dikonfirmasi server, tetapi tidak ditemukan dalam daftar dengan filter saat ini. Periksa toko dan Refresh; referensi ${escapeHTML(created.id)}.</div>`:''}<div class="toolbar-top">
   <div class="pills"><span class="pill-stat">Belum Selesai · ${n(open)}</span>${doneAll?`<span class="pill-stat ok" title="SO APPROVED tidak ditampilkan di sini. Lihat di menu Export / Ringkasan SO.">Selesai (disembunyikan) · ${n(doneAll)}</span>`:''}</div>
   <div class="toolbar-right"><select class="input select" data-change="sch-filter">${storeOptions(sc.store,true)}</select>
-   ${btn('+ Partial SO','b-open','outline',{type:'PARTIAL'})}${btn('+ Grand SO','b-open','primary',{type:'GRAND'})}</div></div>
+   ${btn('+ Partial SO','b-open',tab==='PARTIAL'?'primary':'outline',{type:'PARTIAL'})}${btn('+ Grand SO','b-open',tab==='GRAND'?'primary':'outline',{type:'GRAND'})}</div></div>
+ ${typeTabsHTML('sch',show)}
  <div class="note info">${isAdmin()||state.me.role==='spv'?'Jadwal per toko. Hanya SO yang belum selesai yang tampil. SO yang sudah APPROVED dipindah ke Export, Ringkasan SO, dan Berita Acara.':'Jadwal SO toko Anda. Saat klik Proses, sistem memeriksa ulang item yang masih tersedia dan boleh dihitung; perubahan akan ditampilkan sebelum dimulai.'}</div>
  ${groups.size?[...groups.values()].map(g=>{const run=g.rows.filter(r=>['COUNTING','RECOUNT'].includes(r.status)).length;const busy=g.rows.some(r=>['COUNTING','RECOUNT','SUBMITTED'].includes(r.status));const code=g.rows[0].store_code;const isOpen=(state.sch.folders||{})[code]??busy;return `<details class="card store-folder" data-code="${escapeHTML(code)}" ${isOpen?'open':''}>
    <summary><span class="sf-name">📁 ${escapeHTML(g.name)}</span><span class="sf-meta">${n(g.rows.length)} SO${run?` · ${n(run)} sedang berjalan`:''}</span></summary>
    <div class="tablewrap"><table><thead><tr><th>SO</th><th>Tanggal</th><th>PIC</th><th>Status</th><th class="num" title="Jumlah pada jadwal. Diperiksa ulang saat Proses.">Item jadwal</th><th>Action</th></tr></thead><tbody>${g.rows.map(r=>`<tr data-cycle="${escapeHTML(r.id)}" class="${created?.id===r.id?'schedule-new-row':''}"><td><b class="mono">${escapeHTML(r.no)}</b><br><small class="muted">${r.so_type==='PARTIAL'?'PARTIAL':'GRAND'}${r.start_time?' • '+escapeHTML(r.start_time.slice(0,5)):''}${grandAllItems(r)?' • semua item':r.team_map?' • per tim/POS':(r.scope_rule?' • category/warna':'')}</small>${ptLocked(ptMap[r.id]||[])?`<br><small class="pt-line">🔒 ${escapeHTML(ptText(ptMap[r.id]))}</small>`:''}</td><td>${fmtDate(r.planned_date)}</td><td>${escapeHTML(r.pic||'-')}${meta[r.id]?.approver_name?`<br><small class="muted" title="Approver Manager BA Grand SO">✔ ${escapeHTML(meta[r.id].approver_name)}</small>`:''}</td><td>${chip(r.status)}</td><td class="num">${scopeCountCell(r)}</td><td class="actions">${schActions(r)}</td></tr>`).join('')}</tbody></table></div>
-  </details>`}).join(''):'<div class="card empty">Belum ada SO pada filter ini.'+' Klik + Partial SO atau + Grand SO untuk membuat jadwal.</div>'}`;
+  </details>`}).join(''):`<div class="card empty">Belum ada ${tabNm} pada filter ini.${state.me.role==='store'?'':` Klik + ${tabNm} untuk membuat jadwal.`}</div>`}`;
 }
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('store-folder')&&d.dataset.code){state.sch.folders=state.sch.folders||{};state.sch.folders[d.dataset.code]=d.open}},true);
 document.addEventListener('toggle',e=>{const d=e.target;if(d&&d.classList&&d.classList.contains('month-folder')&&d.dataset.mkey){state.exp.months=state.exp.months||{};state.exp.months[d.dataset.mkey]=d.open}},true);
@@ -1599,7 +1604,7 @@ ACT['b-save']=async()=>{
    state.sch.folders=state.sch.folders||{};
    state.sch.folders[store]=true;
    state.sch.store=store; // tampilkan toko tempat jadwal baru benar-benar tersimpan
-   state.sch.justCreated={id:out.cycle_id,store,date};
+   state.sch.justCreated={id:out.cycle_id,store,date};typeTabs().sch=b.type==='PARTIAL'?'PARTIAL':'GRAND';
   }else{
    if(gScope)await rpc('grand_schedule_save',{p_cycle:b.cycleId,p_store:store,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
    else await rpc('schedule_update',{p_cycle:b.cycleId,p_type:b.type,p_date:date,p_start:start,p_end:end,p_notes:notes,p_rule,p_teams});
@@ -3016,7 +3021,8 @@ function typeTabsHTML(key,rows){
 const byTypeTab=(key,rows)=>rows.filter(r=>soTypeOf(r)===typeTabs()[key]);
 ACT['type-tab']=async el=>{
  typeTabs()[el.dataset.key]=el.dataset.v;
- if(el.dataset.key==='count'){state.count.sel=new Set();await render()}
+ if(el.dataset.key==='sch')await showSchedule();
+ else if(el.dataset.key==='count'){state.count.sel=new Set();await render()}
  else if(el.dataset.key==='val'){state.validation.sel=new Set();await render()}
  else if(el.dataset.key==='ba'){const b=baState();b.sel=new Set();await render()}
 };
@@ -3533,7 +3539,7 @@ async function showGrandAll({live,stale,list,head,store}){
  $('#content').innerHTML=head(`${gcovCycleHTML(list,g,'Grand SO',true)}
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`
  <div class="card" id="gcovAll">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?(nb64State!==false&&list.some(r=>r.status==='COUNTING')?'<button class="link-btn" data-act="nb-all-so">Lihat &amp; masukkan</button>':'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>'):''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO${sub82?`, ${n(sub82)} sudah Submit`:''}`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),gcovSubKosong(a,`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`),'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar semua Grand SO ${Number(d.luar)?(nb64State!==false&&list.some(r=>r.status==='COUNTING')?'<button class="link-btn" data-act="nb-all-so">Lihat &amp; masukkan</button>':'<button class="link-btn" data-act="gcov-filter" data-v="LUAR">Lihat</button>'):''}`)}${num('SKU masuk Grand SO',n(a.total),`gabungan ${n(so.length)} SO${sub82?`, ${n(sub82)} sudah Submit`:''}${cekSkuBtn(d,a.total,so.map(x=>x.key))}`)}${num('Sudah diisi',n(done),a.fin?'semua tim sudah selesai':`${p}% dari semua Grand SO`,'g')}${num('Belum diisi',n(a.kosong),gcovSubKosong(a,`${n(a.total-a.kosong-a.lengkap)} SKU baru sebagian kolom`),'a')}${num('Selisih',n(a.selisih),'dari SKU yang selesai dihitung','o')}</div>
   ${accHTML({semua:a,menunggu:d.menunggu,at:d.at,version:d.version},d)}
   <h4 class="gcov-h">Progres per SO Schedule dan posisi hitung <small class="muted">klik SO untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi</small></h4>
   <div class="gcov-rows">${[{...a,key:'',label:`Semua Grand SO (${n(so.length)} SO)`,pos:[],acc:a},...so].map(row).join('')}</div>
@@ -3615,7 +3621,7 @@ async function showGrandCov({live=false}={}){
  $('#content').innerHTML=head(`${gcovCycleHTML(list,g,tl,banyak)}
    <input id="gcovSearch" class="input grow" placeholder="Cari nama item" value="${escapeHTML(g.search)}"/>${btn('Cari','gcov-find','outline')}${btn('↺ Reset','gcov-reset','ghost sm')}`)+`<div id="covSch">${schHTML()}</div>
  <div class="card">
-  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?gcovSubKosong(d,`${n(s0.PART)} SKU baru sebagian kolom`):'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
+  <div class="gcov-nums">${num('SKU di inventory toko',n(d.inventory),`${n(d.luar)} di luar SO ini ${luarBtn}`)}${num('SKU masuk SO ini',n(d.total),(d.teams.length?`${n(d.teams.length)} tim / PIC`:'tidak dibagi tim')+(run&&grand?cekSkuBtn(d,d.total,[g.cycle]):''))}${num('Sudah diisi',run?n(done):'—',run?allFin?'semua tim sudah selesai':`${p}% dari SKU SO ini`:'SO belum dimulai','g')}${num('Belum diisi',run?n(d.kosong):'—',run?gcovSubKosong(d,`${n(s0.PART)} SKU baru sebagian kolom`):'','a')}${num('Selisih',run?n(d.selisih):'—',run?(acc?'dari SKU yang selesai dihitung':'dari SKU yang lengkap'):'','o')}</div>
   ${canMark&&allFin?notSubmittedHTML(btn('Buka Counting','count-open','primary',{store:c.store,cycle:g.cycle})):''}
   ${run&&grand?accHTML(acc,d):''}
   <h4 class="gcov-h">Progres per Tim / POS dan posisi hitung <small class="muted">${run?'klik tim untuk melihat SKU-nya, klik posisi untuk melihat yang belum terisi':'progres muncul setelah SO dimulai'}</small></h4>
@@ -3781,6 +3787,25 @@ ACT['nb-open']=async el=>{
    ov.remove();toast(`${n(o.added)} barang dimasukkan ke ${name}.`);await refreshDashboard();await render();
   }catch(ex){toast(ex.message,true);paint()}
  });
+};
+/* ---------- v84: kenapa jumlah SKU inventory berbeda dengan SKU di Grand SO ----------
+   SO menyimpan daftar item saat dimulai. Upload inventory sesudahnya mengganti seluruh isi inventory, tetapi baris SO
+   (termasuk yang sudah dihitung) tidak pernah dihapus. Pemeriksaan ini hanya membaca data. */
+const cekSkuBtn=(d,total,ids)=>ids.length&&(Number(d.inventory)!==Number(total)||Number(d.luar)>0)?` <button class="link-btn" data-act="sku-cek" data-ids="${escapeHTML(ids.join(','))}">${Number(total)>Number(d.inventory)?`${n(total-d.inventory)} lebih banyak, kenapa?`:Number(total)<Number(d.inventory)?`${n(d.inventory-total)} lebih sedikit, kenapa?`:'Cek perbedaannya'}</button>`:'';
+ACT['sku-cek']=async el=>{
+ const store=state.cov.store,g=state.cov.g,ids=el.dataset.ids.split(','),dt=g.data||{},total=Number(dt.semua?.total??dt.total)||0;
+ let c=null;try{c=await rpc('grand_cek_sku',{p_store:store,p_cycles:ids})}catch(ex){if(!rpcMissing(ex,'grand_cek_sku'))throw ex;state.online=true}
+ const inv=c?c.inventory:Number(dt.inventory)||0,luar=c?c.luar:Number(dt.luar)||0,masuk=c?c.baris:total,lebih=masuk-(inv-luar);
+ const no=new Map([...(g.peers||[]),...(g.open||[])].map(r=>[r.id,r.no])),row=(l,v,ket='')=>`<div class="nb-item"><div><b>${l}</b>${ket?`<small>${ket}</small>`:''}</div><div><b>${v}</b></div></div>`;
+ const daftar=(judul,list,jml,sub)=>jml?`<details><summary><b>${judul} (${n(jml)})</b></summary>${list.map(x=>`<div class="nb-item"><div><b>${escapeHTML(x.name)}</b><small>${escapeHTML(x.category||'(Tanpa kategori)')}</small></div><div class="small">${sub(x)}</div></div>`).join('')}${jml>list.length?`<p class="small muted">Tampil ${n(list.length)} pertama. Unduh CSV untuk daftar yang lebih lengkap.</p>`:''}</details>`:'';
+ const isi=c?row('Ada di Grand SO, tidak ada di inventory terbaru','+ '+n(c.hilang),`${n(c.hilang_isi)} sudah dihitung dan tetap tersimpan. Pada SO yang masih dihitung, stok sistemnya bisa terbaca 0, jadi muncul sebagai selisih lebih.`)+row('Tercatat di lebih dari satu Grand SO','+ '+n(c.dobel),'Dihitung sekali di setiap SO.'):row('Ada di Grand SO tetapi tidak ada di inventory terbaru, atau tercatat di beberapa Grand SO','+ '+n(lebih),`${Number(dt.dobel)?`${n(dt.dobel)} SKU di antaranya tercatat di beberapa SO. `:''}Rinciannya tampil setelah Admin menjalankan SQL 202612310084_cek_sku_grand.sql di Supabase.`);
+ const ov=nbModal('skuCek','Kenapa jumlah SKU berbeda?',escapeHTML(labelStore(store)),
+  `<p class="small muted">Grand SO memakai daftar item saat SO dimulai. Upload inventory sesudahnya mengganti daftar inventory, tetapi item di SO tidak dihapus.${c?.uploaded_at?` Upload terakhir ${nbWhen(c.uploaded_at)}${c.mulai?`, Grand SO pertama dimulai ${nbWhen(c.mulai)}`:''}.`:''}</p>
+  ${row('SKU di inventory sekarang',n(inv))}${row('Belum masuk Grand SO','− '+n(luar),'Barang baru, ganti nama, atau kategorinya tidak dipilih. Bisa dimasukkan lewat tombol di samping jumlah "di luar".')}${isi}${row('SKU masuk Grand SO','= '+n(masuk))}
+  ${c?.mirip?`<div class="note warning small"><b>${n(c.mirip)} item kemungkinan sama</b>, hanya penulisan namanya berbeda antara SO dan inventory. Periksa daftarnya sebelum memasukkan item supaya tidak dihitung dua kali.</div>`:''}
+  ${c?daftar('Tidak ada di inventory terbaru',c.items_hilang.slice(0,200),c.hilang,x=>`${escapeHTML(no.get(x.so)||'Grand SO')} · ${x.isi?'<b>sudah dihitung</b>':'belum diisi'}${x.mirip?`<br>mirip: ${escapeHTML(x.mirip)}`:''}`)+daftar('Belum masuk Grand SO',c.items_luar.slice(0,200),c.luar,x=>x.mirip?`mirip: ${escapeHTML(x.mirip)}`:'belum masuk'):''}`,
+  `${Number(dt.dobel)&&canManage()&&s80State!==false?'<button class="btn outline" data-act="dobel-open">Periksa SKU dobel</button>':''}${c&&(c.hilang||c.luar)?'<button class="btn dark" id="skuCsv">Unduh CSV</button>':''}`);
+ ov.querySelector('#skuCsv')?.addEventListener('click',()=>baSaveFile(csvTeks([['Keterangan','Nama Item','Kategori','No SO','Sudah dihitung','Nama mirip'],...c.items_hilang.map(x=>['Di Grand SO, tidak ada di inventory terbaru',x.name,x.category,no.get(x.so)||'',x.isi?'YA':'TIDAK',x.mirip||'']),...c.items_luar.map(x=>['Di inventory, belum masuk Grand SO',x.name,x.category,'','',x.mirip||''])]),`CEK_SKU_${store}_${iso(new Date())}.csv`,'text/csv;charset=utf-8'));
 };
 /* ---------- v80: dari "Semua Grand SO": masukkan item yang belum ada di Grand SO mana pun, dan rapikan SKU dobel ---------- */
 let s80State=null; // false = SQL 080 belum dijalankan
@@ -4272,6 +4297,7 @@ async function showBA(){
     ${canSpv?act('Tanda tangan SPV','sign-spv',cSpv,'primary'):''}
     ${canMgr?act('Setujui Manager','sign-mgr',cMgr,'primary'):''}
     ${act('Unduh HTML gabungan','html',cnt.html,'dark')}
+    ${act('Unduh CSV gabungan','isi',cnt.html,'dark')}
     ${act('Export CSV adjust','csv',cnt.csv,'dark')}
     ${act('Tandai adjust','mark',cnt.mark,'primary')}
     ${useSel&&cnt.unmark?act('Batalkan tanda','unmark',cnt.unmark,'ghost'):''}
@@ -4312,11 +4338,11 @@ function baAcc(s){
 }
 // Jenis SO untuk judul BA: dari daftar BA, atau dari isinya bila daftarnya belum memuat jenis.
 const baJenis=(h,grand)=>((baState().all||[]).find(x=>x.id===h.id)?.so_type||(grand?'GRAND':'PARTIAL'))==='GRAND'?'GRAND':'PARTIAL';
-function baArticle(h,s,lines,total,full,editReasons=false,grand=false){
+function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo.png'){
  const ac=baAcc(s);
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
- return `<article class="ba-doc" id="${full?'':'baPrint'}">
-  <header class="ba-head"><img src="logo.png" alt=""/><div><h2>BERITA ACARA STOCK OPNAME - ${baJenis(h,grand)}</h2><p class="mono">${escapeHTML(h.ba_no)}</p></div></header>
+ return `<article class="ba-doc" ${full?`data-ba="${escapeHTML(JSON.stringify([baKolom(h,grand)]))}"`:'id="baPrint"'}>
+  <header class="ba-head">${logo?`<img src="${logo}" alt=""/>`:''}<div><h2>BERITA ACARA STOCK OPNAME - ${baJenis(h,grand)}</h2><p class="mono">${escapeHTML(h.ba_no)}</p></div></header>
   <table class="ba-meta"><tr><td>Toko</td><td>${escapeHTML(h.store_name)} (${escapeHTML(h.store_code)})</td><td>Tanggal SO</td><td>${fmtDT(h.started_at)}</td></tr>
   <tr><td>Dibuat oleh</td><td>${escapeHTML(h.created_name||'')}</td><td>Tanggal BA</td><td>${fmtDT(h.created_at)}</td></tr></table>
   <p class="ba-text">Telah dilakukan stock opname pada toko tersebut, dengan hasil sebagai berikut:</p>
@@ -4329,7 +4355,7 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false){
   </tbody></table>
   ${total?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung pada Grand SO (${n(lines.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan`:'Daftar item selisih'}${!full&&lines.length<total?` (menampilkan ${n(lines.length)} dari ${n(total)} item, urut selisih terbesar; unduh untuk daftar lengkap)`:''}:</p>
   <div class="tablewrap ba-lines"><table><colgroup><col style="width:34%"/><col style="width:9%"/><col style="width:9%"/><col style="width:7%"/><col style="width:41%"/></colgroup><thead><tr><th>Nama item</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
-  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"><td class="ba-item-name">${escapeHTML(l.item_name)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
+  ${lines.map(l=>`<tr class="${grand&&Number(l.diff_qty)===0?'ba-tally':''}"${full&&l.pic?` data-p="${escapeHTML(l.pic)}"`:''}><td class="ba-item-name">${escapeHTML(l.item_name)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0&&grand?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell">${editReasons?`<textarea class="input ba-reason-editor no-print" data-change="ba-reason" data-sku="${escapeHTML(l.sku)}" data-saved="${escapeHTML(l.reason||'')}" maxlength="500" rows="${grand&&Number(l.diff_qty)===0?1:2}" placeholder="${grand&&Number(l.diff_qty)===0?'Keterangan (opsional)':'Alasan wajib diisi'}">${escapeHTML(l.reason||'')}</textarea><span class="ba-reason-print">${escapeHTML(l.reason||'')}</span>`:`<span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span>`}</td></tr>`).join('')}
   </tbody></table></div>`:'<p class="ba-text">Tidak ada selisih. Seluruh item sesuai dengan sistem.</p>'}
   <div class="ba-sign">
    <div><span>SPV Toko</span><div class="ba-stamp">${stamp(h.spv_at,h.spv_name,'Belum ditandatangani')}</div></div>
@@ -4363,7 +4389,7 @@ async function loadBADetail(){
  live();$('#content').innerHTML=`<div class="crumb no-print"><button class="btn ghost" data-act="ba-back">← Daftar BA</button></div>
  <div class="card ba-actions no-print">
   <div class="row"><b class="mono">${escapeHTML(h.ba_no)}</b>${pending?chip('RECOUNT','Sedang Revalidasi'):h.adj_at?chip('TALLY','Sudah di-adjust'):chip('SUBMITTED',h.mgr_at?'Siap di-adjust':(h.spv_at?'Menunggu Manager':'Menunggu SPV'))}</div>
-  <div class="row">${pending?btn('Buka Validasi SPV','ba-to-validation','primary',{id:h.id}):''}${canRevalidate?btn('Revalidasi SO','ba-revalidate','danger',{id:h.id}):''}${canSpv?btn('Tanda tangan SPV','ba-sign','primary',{id:h.id,level:'SPV'}):''}${canMgr?btn('Setujui Manager','ba-sign','dark',{id:h.id,level:'MGR'}):''}${h.mgr_at&&!hiddenRow?btn('Export CSV Adjust','ba-adj-csv','dark'):''}${active&&!hiddenRow?btn('Unduh HTML','ba-download','ghost')+btn('Cetak / PDF','ba-print','ghost'):''}</div>
+  <div class="row">${pending?btn('Buka Validasi SPV','ba-to-validation','primary',{id:h.id}):''}${canRevalidate?btn('Revalidasi SO','ba-revalidate','danger',{id:h.id}):''}${canSpv?btn('Tanda tangan SPV','ba-sign','primary',{id:h.id,level:'SPV'}):''}${canMgr?btn('Setujui Manager','ba-sign','dark',{id:h.id,level:'MGR'}):''}${h.mgr_at&&!hiddenRow?btn('Export CSV Adjust','ba-adj-csv','dark'):''}${active&&!hiddenRow?btn('Unduh HTML','ba-download','ghost')+btn('Unduh CSV','ba-csv','ghost')+btn('Cetak / PDF','ba-print','ghost'):''}</div>
  </div>
  ${pending?`<div class="note warning no-print"><b>BA sedang Revalidasi.</b> Hasil BA lama ditahan. Lakukan koreksi di Validasi SPV, lalu Approve SO ulang. Setelah itu ringkasan BA akan diperbarui dan SPV harus menandatangani ulang. Alasan: ${escapeHTML(review.reason||'—')}</div>`:''}
  ${history.length?`<div class="note info no-print"><b>Riwayat Revalidasi (${n(history.length)}):</b> ${history.slice(0,3).map(x=>`#${n(x.revision)} · ${fmtDT(x.at)} · ${escapeHTML(x.user||'')} — ${escapeHTML(x.reason)}`).join(' | ')}</div>`:''}
@@ -4438,7 +4464,8 @@ async function baRinci(ids){
  catch(ex){if(!rpcMissing(ex,'ba_rinci'))throw ex;baRinciState=false;state.online=true}
  throw Error('Jalankan SQL 202612300082_posisi_so_dan_ba_gabungan.sql di Supabase dulu untuk menggabungkan BA Grand SO.');
 }
-async function baLogo(){try{const r=await fetch('logo.png');if(!r.ok)return '';const b=await r.blob();return await new Promise(ok=>{const f=new FileReader();f.onload=()=>ok(String(f.result));f.onerror=()=>ok('');f.readAsDataURL(b)})}catch(e){return ''}}
+// Logo diperkecil dulu supaya file gabungan berisi banyak BA tetap ringan.
+async function baLogo(){try{const im=new Image();im.src='logo.png';await im.decode();const c=document.createElement('canvas'),k=Math.min(1,128/Math.max(im.width,im.height));c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/png')}catch(e){return ''}}
 function baHitung(lines){
  const s={total_skus:lines.length,tally_count:0,variance_count:0,sys_qty:0,abs_qty:0,net_qty:0,missing_value:0,surplus_value:0};
  for(const l of lines){const d=Number(l.diff_qty)||0,c=Number(l.unit_cost)||0;d===0?s.tally_count++:s.variance_count++;s.sys_qty+=Number(l.system_qty)||0;s.abs_qty+=Math.abs(d);s.net_qty+=d;if(d<0)s.missing_value-=d*c;else s.surplus_value+=d*c}
@@ -4446,7 +4473,7 @@ function baHitung(lines){
 }
 function baGabungHTML(docs,rinci,logo){
  const L=[],h0=docs[0].header,uniq=a=>[...new Set(a.filter(Boolean))],items=docs.map(d=>({h:d.header,s:d.summary||{},r:rinci.get(d.header.id)})).sort((a,b)=>String(a.r.no).localeCompare(String(b.r.no)));
- items.forEach(x=>x.r.lines.forEach(l=>L.push({...l,no:x.r.no})));
+ items.forEach(x=>x.r.lines.forEach(l=>L.push({...l,no:x.r.no,ba:items.indexOf(x)})));
  L.sort((a,b)=>Math.abs(b.diff_qty)-Math.abs(a.diff_qty)||String(a.item_name).localeCompare(String(b.item_name)));
  const s={};for(const k of ['total_skus','tally_count','variance_count','sys_qty','abs_qty','net_qty','missing_value','surplus_value'])s[k]=items.reduce((t,x)=>t+(Number(x.s[k])||0),0);
  const ac=baAcc(s),grp=new Map();for(const l of L){const k=l.no+'\u0001'+l.pic;if(!grp.has(k))grp.set(k,[]);grp.get(k).push(l)}
@@ -4456,7 +4483,7 @@ function baGabungHTML(docs,rinci,logo){
  const sign=(at,nm,empty)=>{const ok=items.filter(x=>x.h[at]),by=new Map();ok.forEach(x=>{const k=x.h[nm]||'';if(!by.has(k))by.set(k,[]);by.get(k).push(x.h[at])});
   return [...by].map(([k,t])=>`<b>${escapeHTML(k)}</b><small>Ditandatangani secara elektronik · ${fmtDT(t.sort()[t.length-1])}${ok.length<items.length||by.size>1?` · ${n(t.length)} dari ${n(items.length)} BA`:''}</small>`).join('')+(ok.length<items.length?`<i class="muted">${empty}${ok.length?`: ${n(items.length-ok.length)} BA`:''}</i>`:'')};
  const adj=items.filter(x=>x.h.adj_at);
- return `<article class="ba-doc bag"><header class="ba-head">${logo?`<img src="${logo}" alt=""/>`:''}<div><h2>BERITA ACARA STOCK OPNAME - GRAND</h2><p class="mono">${items.map(x=>escapeHTML(x.h.ba_no)).join(' · ')}</p></div></header>
+ return `<article class="ba-doc" data-ba="${escapeHTML(JSON.stringify(items.map(x=>baKolom(x.h,true))))}"><header class="ba-head">${logo?`<img src="${logo}" alt=""/>`:''}<div><h2>BERITA ACARA STOCK OPNAME - GRAND</h2><p class="mono">${items.map(x=>escapeHTML(x.h.ba_no)).join(' · ')}</p></div></header>
   <table class="ba-meta"><tr><td>Toko</td><td>${escapeHTML(h0.store_name)} (${escapeHTML(h0.store_code)})</td><td>Tanggal SO</td><td>${times(items.map(x=>x.h.started_at))}</td></tr>
   <tr><td>Dibuat oleh</td><td>${uniq(items.map(x=>x.h.created_name)).map(escapeHTML).join(', ')}</td><td>Tanggal BA</td><td>${times(items.map(x=>x.h.created_at))}</td></tr>
   <tr><td>Gabungan</td><td>${n(items.length)} Grand SO</td><td>PIC</td><td>${uniq(pics.map(x=>x.pic)).map(escapeHTML).join(', ')}</td></tr></table>
@@ -4468,40 +4495,93 @@ function baGabungHTML(docs,rinci,logo){
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
    <tr><td>Nilai kekurangan</td><td class="num">${rp(s.missing_value)}</td><td>Nilai kelebihan</td><td class="num">${rp(s.surplus_value)}</td></tr></tbody></table>
   <p class="ba-text"><b>Hasil per PIC</b></p>
-  <table class="bag-pic"><thead><tr><th>PIC</th><th>SO</th><th class="num">Item</th><th class="num">Sesuai</th><th class="num">Selisih</th><th class="num">Akurasi SKU</th><th class="num">Stok sistem</th><th class="num">Selisih qty</th><th class="num">Net</th><th class="num">Akurasi QTY</th></tr></thead><tbody>
+  <div class="tablewrap ba-pic"><table><thead><tr><th>PIC</th><th>SO</th><th class="num">Item</th><th class="num">Sesuai</th><th class="num">Selisih</th><th class="num">Akurasi SKU</th><th class="num">Stok sistem</th><th class="num">Selisih qty</th><th class="num">Net</th><th class="num">Akurasi QTY</th></tr></thead><tbody>
   ${pics.map(x=>{const c=baAcc(x.s);return `<tr><td><b>${escapeHTML(x.pic)}</b></td><td class="mono">${escapeHTML(x.no)}</td><td class="num">${n(x.s.total_skus)}</td><td class="num">${n(x.s.tally_count)}</td><td class="num">${n(x.s.variance_count)}</td><td class="num"><b>${c.sku}</b></td><td class="num">${n(x.s.sys_qty)}</td><td class="num">${n(x.s.abs_qty)}</td><td class="num">${signed(x.s.net_qty)}</td><td class="num"><b>${c.qty}</b></td></tr>`}).join('')}
-  <tr class="bag-total"><td colspan="2">Total</td><td class="num">${n(s.total_skus)}</td><td class="num">${n(s.tally_count)}</td><td class="num">${n(s.variance_count)}</td><td class="num">${ac.sku}</td><td class="num">${n(s.sys_qty)}</td><td class="num">${n(s.abs_qty)}</td><td class="num">${signed(s.net_qty)}</td><td class="num">${ac.qty}</td></tr></tbody></table>
+  <tr class="ba-total"><td colspan="2">Total</td><td class="num">${n(s.total_skus)}</td><td class="num">${n(s.tally_count)}</td><td class="num">${n(s.variance_count)}</td><td class="num">${ac.sku}</td><td class="num">${n(s.sys_qty)}</td><td class="num">${n(s.abs_qty)}</td><td class="num">${signed(s.net_qty)}</td><td class="num">${ac.qty}</td></tr></tbody></table></div>
   ${dobel?`<p class="ba-text">Catatan: ${n(dobel)} SKU tercatat di lebih dari satu SO, jadi dihitung di setiap SO tersebut.</p>`:''}
   <p class="ba-text">Daftar seluruh item yang dihitung pada Grand SO (${n(L.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan:</p>
-  <table class="bag-lines"><colgroup><col style="width:31%"/><col style="width:14%"/><col style="width:8%"/><col style="width:8%"/><col style="width:8%"/><col style="width:31%"/></colgroup><thead><tr><th>Nama item</th><th>PIC</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
-  ${L.map(l=>`<tr${Number(l.diff_qty)===0?' class="ba-tally"':''}><td>${escapeHTML(l.item_name)}</td><td>${escapeHTML(l.pic)}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0?'0':signed(l.diff_qty)}</td><td>${escapeHTML(l.reason||'—')}</td></tr>`).join('')}</tbody></table>
+  <div class="tablewrap ba-lines"><table><colgroup><col style="width:34%"/><col style="width:9%"/><col style="width:9%"/><col style="width:7%"/><col style="width:41%"/></colgroup><thead><tr><th>Nama item</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
+  ${L.map(l=>`<tr class="${Number(l.diff_qty)===0?'ba-tally':''}" data-b="${l.ba}" data-p="${escapeHTML(l.pic||'')}"><td class="ba-item-name">${escapeHTML(l.item_name)}${l.pic?`<small class="ba-pic-nm">${/^pic\b/i.test(l.pic)?'':'PIC '}${escapeHTML(l.pic)}</small>`:''}</td><td class="num">${n(l.system_qty)}</td><td class="num">${n(l.actual_qty)}</td><td class="num">${Number(l.diff_qty)===0?'0':signed(l.diff_qty)}</td><td class="ba-reason-cell"><span class="ba-reason-static">${escapeHTML(l.reason||'—')}</span></td></tr>`).join('')}</tbody></table></div>
   <div class="ba-sign"><div><span>SPV Toko</span><div class="ba-stamp">${sign('spv_at','spv_name','Belum ditandatangani')}</div></div><div><span>Manager</span><div class="ba-stamp">${sign('mgr_at','mgr_name','Belum disetujui')}</div></div></div>
   ${adj.length?`<p class="ba-adjnote">Sudah di-adjust di sistem: ${n(adj.length)} dari ${n(items.length)} BA</p>`:''}</article>`;
 }
-const BAG_CSS='.bag{max-width:920px;margin:0 auto}.bag .ba-head img{width:60px;height:60px;object-fit:contain}.bag .ba-head h2{letter-spacing:.04em}.bag .ba-meta td{padding:3px 6px;vertical-align:top}.bag .ba-meta td:nth-child(odd){color:#555;white-space:nowrap}.bag .ba-sum td.num{font-weight:700;white-space:nowrap}.bag .ba-sum small{color:#555}.bag-pic,.bag-lines{font-size:11.5px}.bag-pic th,.bag-lines th{color:#4338ca;background:#faf5ff;font-size:10.5px;text-transform:uppercase}.bag-pic th.num,.bag-lines th.num{text-align:right}.bag-pic .mono{white-space:nowrap;font-size:10.5px}.bag-total td{font-weight:700;background:#f8fafc}.bag-lines{table-layout:fixed}.bag-lines td{border-width:0 0 1px;border-color:#eef0f4;vertical-align:top;overflow-wrap:anywhere}.bag-lines th{border-width:0 0 1px}.bag-lines .ba-tally td{color:#475569}.bag thead{display:table-header-group}.muted{color:#6b7280}@media print{body{margin:0}}';
-// Unduh BA (lengkap, semua item selisih) sebagai satu file HTML. Dibuat di browser, tidak disimpan di server.
+/* ---------- v84: file HTML memakai template dan CSS yang sama dengan detail BA di aplikasi ----------
+   CSS diambil dari style.css yang sedang terpasang: hanya aturan yang benar-benar dipakai BA. Jadi bila tampilan
+   detail BA berubah, file unduhan ikut sama tanpa salinan CSS kedua. */
+function baCss(body){
+ const d=new DOMParser().parseFromString(`<body class="ba-file">${body}</body>`,'text/html');
+ // Untuk mencocokkan aturan cukup beberapa baris contoh dari setiap tabel.
+ d.querySelectorAll('.ba-lines tbody').forEach(t=>{const keep=new Set([...t.rows].slice(0,2).concat([...t.querySelectorAll('.ba-tally')].slice(0,1)));[...t.rows].forEach(x=>keep.has(x)||x.remove())});
+ const pick=rules=>[...rules].map(q=>{
+  if(q.selectorText){try{return !/:(hover|focus|active)/.test(q.selectorText)&&d.querySelector(q.selectorText)?q.cssText:''}catch(e){return ''}}
+  if(q.media&&q.cssRules){const x=pick(q.cssRules);return x?`@media ${q.media.mediaText}{${x}}`:''}
+  return '';
+ }).join('');
+ return [...document.styleSheets].map(x=>{try{return pick(x.cssRules)}catch(e){return ''}}).join('\n');
+}
+// Kolom CSV isi BA. Baris BA: nomor, jenis, kode toko, toko, tanggal SO, status.
+const BA_KOLOM=['No BA','Jenis','Kode Toko','Toko','Tanggal SO','Status BA','PIC','Nama Item','System','Actual','Selisih','Hasil','Alasan'];
+const baKolom=(h,grand)=>[h.ba_no,baJenis(h,grand),h.store_code,h.store_name,h.started_at?new Date(h.started_at).toLocaleDateString('sv-SE',{timeZone:'Asia/Makassar'}):'',h.adj_at?'Sudah di-adjust':h.mgr_at?'Disetujui Manager':h.spv_at?'Menunggu Manager':'Menunggu SPV'];
+// Dua fungsi ini juga ditulis ke dalam file HTML. Nama fungsi berubah saat app.js dikecilkan, jadi jangan memanggil fungsi lain dari aplikasi.
+function csvTeks(rows){return '\uFEFF'+rows.map(r=>r.map(v=>typeof v==='number'?String(v):'"'+String(v??'').replace(/^[=+@]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')}
+function baFileJs(csvTeks,kolom,nama){
+ const angka=t=>Number(t.textContent.replace(/[^\d-]/g,''))||0;
+ document.getElementById('bfCsv').onclick=()=>{
+  const rows=[kolom];
+  document.querySelectorAll('.ba-doc').forEach(a=>{
+   const ba=JSON.parse(a.dataset.ba);
+   a.querySelectorAll('.ba-lines tbody tr').forEach(t=>{const c=t.cells,d=angka(c[3]),al=c[4].textContent.trim();rows.push([...ba[t.dataset.b||0],t.dataset.p||'',c[0].firstChild.textContent,angka(c[1]),angka(c[2]),d,d?'SELISIH':'SESUAI',al==='—'?'':al])});
+  });
+  const u=URL.createObjectURL(new Blob([csvTeks(rows)],{type:'text/csv;charset=utf-8'})),l=document.createElement('a');l.href=u;l.download=nama;l.click();setTimeout(()=>URL.revokeObjectURL(u),2000);
+ };
+ document.getElementById('bfPrint').onclick=()=>print();
+}
+// Isi BA dari server. rinci = baris per PIC (SQL 082); baris BA tetap dipakai bila rinciannya tidak lengkap.
+async function baIsi(ids,wajibRinci=false){
+ const docs=await rpc('ba_export',{p_bas:ids}),jenis=new Map((baState().all||[]).map(x=>[x.id,x.so_type]));
+ const all=await baAllLines(docs.map(d=>d.header.id));
+ docs.forEach(d=>{const id=d.header.id;if(!jenis.get(id))jenis.set(id,all.has(id)?'GRAND':'PARTIAL')});
+ const grand=docs.filter(d=>jenis.get(d.header.id)==='GRAND').map(d=>d.header.id);
+ let rinci=new Map();
+ if(grand.length)try{rinci=await baRinci(grand)}catch(ex){if(wajibRinci)throw ex} // PIC hanya tambahan kecuali saat BA digabung
+ for(const d of docs){
+  const a=all.get(d.header.id),x=rinci.get(d.header.id)?.lines;
+  d.grand=!!a;d.semua=a||d.lines;
+  if(x&&x.length>=d.semua.length){const pic=new Map(x.map(y=>[y.sku,y.pic]));d.semua=d.semua.map(l=>({...l,pic:pic.get(l.sku)||''}))}
+ }
+ return{docs,jenis,rinci};
+}
+const baNamaFile=(docs,pre='')=>docs.length===1?pre+docs[0].header.ba_no.replace(/[\/\\]+/g,'-'):new Set(docs.map(d=>d.header.store_code)).size===1?`${pre}BA_${docs[0].header.store_code}_${iso(new Date())}_${docs.length}BA`:`${pre}BA_GABUNGAN_${iso(new Date())}_${docs.length}BA`;
+// CSV berisi baris yang sama dengan BA: Grand seluruh item, Partial item selisih. Tidak menandai BA sudah diekspor.
+async function baIsiCsv(ids){
+ await baFlushReasons();
+ if(!ids.length)throw Error('Tidak ada BA yang siap diunduh pada pilihan ini.');
+ const {docs}=await baIsi(ids),rows=[BA_KOLOM];
+ docs.forEach(d=>{const h=baKolom(d.header,d.grand);d.semua.forEach(l=>{const s=Number(l.diff_qty)||0;rows.push([...h,l.pic||'',l.item_name,Number(l.system_qty)||0,Number(l.actual_qty)||0,s,s?'SELISIH':'SESUAI',l.reason||''])})});
+ if(rows.length===1)throw Error('BA ini tidak punya item selisih, jadi tidak ada baris untuk CSV.');
+ baSaveFile(csvTeks(rows),baNamaFile(docs)+'.csv','text/csv;charset=utf-8');
+ toast(`CSV BA diunduh: ${n(docs.length)} BA, ${n(rows.length-1)} item.`);
+}
+// Unduh BA (lengkap) sebagai satu file HTML. Dibuat di browser, tidak disimpan di server.
 async function baDownload(ids){
  await baFlushReasons();
  if(!ids.length){toast('Pilih BA dulu.',true);return}
- const docs=await rpc('ba_export',{p_bas:ids});
- const css='body{font-family:system-ui,Arial,sans-serif;color:#111;margin:24px;font-size:12.5px}table{width:100%;border-collapse:collapse}td,th{padding:5px 8px;border:1px solid #d1d5db;text-align:left}th{background:#f5f3ff}.num{text-align:right}.mono{font-family:monospace}.ba-head{display:flex;align-items:center;gap:14px;border-bottom:2px solid #111;padding-bottom:12px}.ba-head h2{margin:0;font-size:18px}.ba-meta td{border:0}.ba-sum td{border-color:#999}.ba-sign{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}.ba-sign>div{border:1px solid #d1d5db;border-radius:8px;padding:12px;min-height:90px}.ba-stamp{margin-top:8px;display:grid;gap:2px}.ba-stamp small{color:#6b7280}.ba-text{margin:10px 0}.ba-sku-correction{border:1px solid #d97706;padding:8px 10px;margin:10px 0;font-size:11px;background:#fffbeb}.ba-adjnote{color:#065f46}.ba-doc{border:0;padding:0;max-width:none}.ba-lines table{table-layout:fixed;width:100%}.ba-lines td,.ba-lines th{padding:5px 5px;vertical-align:top}.ba-lines th{font-size:10.5px;letter-spacing:0}.ba-lines td:first-child{overflow-wrap:anywhere}.ba-lines col:nth-child(1){width:34%}.ba-lines col:nth-child(2){width:9%}.ba-lines col:nth-child(3){width:9%}.ba-lines col:nth-child(4){width:7%}.ba-lines col:nth-child(5){width:41%}.ba-item-name{overflow-wrap:break-word;vertical-align:top}.ba-reason-cell{overflow-wrap:anywhere;white-space:pre-wrap;vertical-align:top}.ba-page{break-after:page;margin-bottom:24px}.ba-page:last-child{break-after:auto}tr{break-inside:avoid}';
+ const perToko=new Map(),tipe=new Map((baState().all||[]).map(x=>[x.id,x]));
  // v82: BA Grand dari toko yang sama digabung menjadi satu BA. Partial dan BA tunggal tetap satu per satu.
- const jenis=new Map((baState().all||[]).map(x=>[x.id,x.so_type])),perToko=new Map();
- docs.forEach(d=>{if(jenis.get(d.header.id)==='GRAND'){const k=d.header.store_code;if(!perToko.has(k))perToko.set(k,[]);perToko.get(k).push(d)}});
- const gabung=[...perToko.values()].filter(g=>g.length>1),masuk=new Set(gabung.flat().map(d=>d.header.id)),sisa=docs.filter(d=>!masuk.has(d.header.id));
- const rinci=masuk.size?await baRinci([...masuk]):null,logo=await baLogo();
- if(rinci&&[...masuk].some(id=>!rinci.has(id)))throw Error('Sebagian BA tidak bisa dibaca. Muat ulang daftar BA lalu coba lagi.');
- const allMap=await baAllLines(sisa.map(d=>d.header.id));
- const body=gabung.map(g=>`<section class="ba-page">${baGabungHTML(g,rinci,logo)}</section>`).join('')+sisa.map(d=>{const all=allMap.get(d.header.id);return `<section class="ba-page">${baArticle(d.header,d.summary,all||d.lines,all?all.length:(d.summary.variance_count||0),true,false,!!all).replace(/<img[^>]*>/,'')}</section>`}).join('');
- const satu=gabung.length===1&&!sisa.length?gabung[0]:null;
- const title=docs.length===1?docs[0].header.ba_no:satu?`BA Grand SO ${satu[0].header.store_name}`:`BA gabungan ${docs.length} BA`;
- const html=`<!doctype html><html lang="id"><head><meta charset="utf-8"/><title>${escapeHTML(title)}</title><style>${css}${gabung.length?BAG_CSS:''}</style></head><body>${body}</body></html>`;
- const fname=docs.length===1?docs[0].header.ba_no.replace(/[\/\\]+/g,'-')+'.html':satu?`BA_GRAND_${satu[0].header.store_code}_${iso(new Date())}_${docs.length}SO.html`:`BA_GABUNGAN_${iso(new Date())}_${docs.length}BA.html`;
- const u=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
- const a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();
- setTimeout(()=>URL.revokeObjectURL(u),1000);
+ ids.forEach(id=>{const x=tipe.get(id);if(x?.so_type==='GRAND')perToko.set(x.store_code,(perToko.get(x.store_code)||0)+1)});
+ const {docs,jenis,rinci}=await baIsi(ids,[...perToko.values()].some(k=>k>1)),grup=new Map();
+ docs.forEach(d=>{const k=jenis.get(d.header.id)==='GRAND'?d.header.store_code:d.header.id;if(!grup.has(k))grup.set(k,[]);grup.get(k).push(d)});
+ const gabung=[...grup.values()].filter(g=>g.length>1),masuk=gabung.flat();
+ if(masuk.some(d=>!rinci.has(d.header.id)))throw Error('Sebagian BA tidak bisa dibaca. Muat ulang daftar BA lalu coba lagi.');
+ const logo=await baLogo();
+ const body=[...grup.values()].map(g=>`<section class="ba-page">${g.length>1?baGabungHTML(g,rinci,logo):baArticle(g[0].header,g[0].summary,g[0].semua,g[0].grand?g[0].semua.length:(g[0].summary.variance_count||0),true,false,g[0].grand,logo)}</section>`).join('');
+ const nama=baNamaFile(docs),title=docs.length===1?docs[0].header.ba_no:gabung.length===1&&grup.size===1?`BA Grand SO ${docs[0].header.store_name}`:`BA gabungan ${docs.length} BA`;
+ const bar=`<div class="bf-bar no-print"><b>${escapeHTML(title)}</b><span><button id="bfCsv" type="button">Unduh CSV</button><button id="bfPrint" type="button">Cetak / PDF</button></span></div>`;
+ const js=`(${baFileJs})(${csvTeks},${JSON.stringify(BA_KOLOM)},${JSON.stringify(nama+'.csv')});`.replace(/<\//g,'<\\/');
+ const html=`<!doctype html><html lang="id"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHTML(title)}</title><style>${baCss(bar+body)}</style></head><body class="ba-file">${bar}${body}<script>${js}</script></body></html>`;
+ baSaveFile(html,nama+'.html','text/html;charset=utf-8');
  await rpc('ba_mark_exported',{p_bas:ids});
- toast(gabung.length?`${n(masuk.size)} BA Grand digabung menjadi ${n(gabung.length)} BA utuh${sisa.length?`, ${n(sisa.length)} BA lain tetap terpisah`:''}. Semua ditandai sudah diekspor.`:`${n(docs.length)} BA diunduh dan ditandai sudah diekspor.`);
+ toast(gabung.length?`${n(masuk.length)} BA Grand digabung menjadi ${n(gabung.length)} BA utuh${docs.length>masuk.length?`, ${n(docs.length-masuk.length)} BA lain tetap terpisah`:''}. Semua ditandai sudah diekspor.`:`${n(docs.length)} BA diunduh dan ditandai sudah diekspor.`);
 }
 // CSV adjust untuk Moka: No BA, Item Name, Qty Selisih (hanya item yang selisih). Satu file gabungan.
 function baAdjNote(h){
@@ -4535,6 +4615,7 @@ async function baMark(ids,done){
  const r=await rpc('ba_adjust_bulk',{p_bas:ids,p_done:done});
  toast(`${n(r.done)} BA ${done?'ditandai sudah di-adjust':'tanda adjust dibatalkan'}${r.skipped?` (${n(r.skipped)} dilewati)`:''}.`);
 }
+ACT['ba-csv']=async()=>baIsiCsv([baState().open]);
 ACT['ba-download']=async()=>{await baDownload([baState().open]);await render()};
 // Satu pintu untuk semua aksi massal. Cakupan: BA yang dicentang, atau semua BA di filter bila tidak ada centang.
 const cntSafeBA=rows=>rows.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED');
@@ -4548,6 +4629,8 @@ ACT['ba-run']=async el=>{
  if(k==='html'){
   if(!cntSafeBA(scope).length)throw Error('Tidak ada BA yang siap diekspor. Selesaikan revalidasi terlebih dahulu.');
   await baDownload(scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED').map(x=>x.id));
+ }else if(k==='isi'){
+  await baIsiCsv(cntSafeBA(scope).map(x=>x.id));return;
  }else if(k==='sign-spv'||k==='sign-mgr'){
   const lv=k==='sign-spv'?'SPV':'MGR';
   const ids=scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED'&&(lv==='SPV'?!x.spv_at:(x.spv_at&&!x.mgr_at&&x.spv_by!==state.me.id&&baCanMgr(x)))).map(x=>x.id);
