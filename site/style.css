@@ -2752,3 +2752,15 @@ body{background:radial-gradient(900px 420px at 100% -80px,rgba(40,215,229,.16),t
 #luarCari{flex-wrap:nowrap}
 #luarCari .input{flex:1;min-width:0}
 @media(max-width:560px){.ba-nomor span{overflow-wrap:anywhere;font-size:12px}.luar-tuju,.luar-isi,#luarAda{grid-template-columns:minmax(0,1fr)}}
+
+/* ===== v96: progres semua toko ===== */
+.toko-baris{grid-template-columns:minmax(200px,1.2fr) minmax(160px,1.6fr) 52px minmax(200px,auto)}
+.toko-nama{display:grid;gap:1px;min-width:0}.toko-nama b{font-size:14.5px}.toko-nama small{font-size:12px;color:var(--abu)}
+.toko-nilai{display:grid;grid-template-columns:auto auto;gap:1px 14px;justify-content:end;font-size:12.5px;color:var(--abu);text-align:right}
+.toko-nilai b{font-size:14.5px;color:var(--tinta);font-variant-numeric:tabular-nums}
+.toko-nilai small{grid-column:1/-1;font-size:12px}
+@media screen and (max-width:900px){
+ .toko-baris{grid-template-columns:minmax(0,1fr) 48px}
+ .toko-baris .pos-maju{grid-column:1/-1;grid-row:2}
+ .toko-nilai{grid-column:1/-1;grid-row:3;justify-content:start;text-align:left;display:flex;flex-wrap:wrap}
+}
