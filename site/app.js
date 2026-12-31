@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261231-v096';
+export const APP_VERSION='20261231-v098';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -424,13 +424,36 @@ function loginView(message=''){
  $('#forgotBtn').addEventListener('click',async()=>{const email=$('#email').value.trim();if(!email){toast('Isi email dulu, lalu tekan Lupa password.',true);return}const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.href.split('?')[0].split('#')[0]});toast(error?error.message:'Link reset password sudah dikirim ke email Anda.',!!error)});
  $('#signUpBtn').addEventListener('click',async()=>{const email=$('#email').value.trim(),password=$('#password').value;if(!email||password.length<6){toast('Isi email dan password minimal 6 karakter.',true);return}const {error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.href.split('?')[0]}});toast(error?error.message:'Pendaftaran diproses. Minta Admin mengaktifkan akun.',!!error)});
 }
-async function start(){
- sessLeaving=false;
- const {data:{session},error}=await sb.auth.getSession();
- if(!session){if(netDown(error))return offlineView();loginView();return}
- try{const meReq=rpc('me');state.page='dashboard';dashReqs().forEach(p=>p.catch(()=>{}));badgeCounts('').catch(()=>{});
-  state.me=await meReq;state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';shell();hppInit();await render();startPresence();startSync();startV50()}
- catch(ex){if(netDown(ex))return offlineView();if(/^PGRST30/.test(ex.code||''))return loginView('Sesi berakhir. Silakan masuk lagi.');loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
+/* v098: server yang lambat tidak lagi membuat layar berhenti di "Memuat aplikasi".
+   Setelah 6 detik muncul keterangan, lalu aplikasi mencoba lagi sendiri dengan jeda yang makin panjang.
+   Data lain baru diminta setelah akun terbaca, supaya server yang sedang penuh tidak ditambah beban. */
+const batas=(p,ms)=>{let t;return Promise.race([p,new Promise((_,no)=>{t=setTimeout(()=>{const e=Error('Server belum menjawab.');e.macet=true;no(e)},ms)})]).finally(()=>clearTimeout(t))};
+const macet=e=>!!e&&navigator.onLine!==false&&(e.macet||isTimeout(e)||netDown(e)||e.name==='AuthRetryableFetchError'||/^(PGRST00\d|53\d\d\d|57P0\d|08\d\d\d)$/.test(e.code||'')||!e.code&&/timeout|timed out|upstream|gateway|unavailable|connection|kesalahan server|50[234]|52\d/i.test(e.message||''));
+function tungguView(){
+ if($('#tungguServer'))return;
+ let k=0;try{for(const key of Object.keys(localStorage))if(key.startsWith('tsiSO_draft_'))k+=draftPending(key.slice(12))}catch(e){}
+ wrap(`<section class="lg-bg" id="tungguServer"><div class="lg-card"><div class="lg-brand"><img class="lg-logo" src="logo.png" alt="Tigalapan"/><div><strong>Tigalapan Indonesia</strong><span>Stock Opname System</span></div></div><h1 class="lg-title">Server sedang sibuk</h1><p class="lg-sub" role="status">Akun Anda tetap masuk. Aplikasi mencoba lagi sendiri dan terbuka begitu server menjawab.${k?` <b>${n(k)} hitungan</b> yang belum terkirim masih aman di perangkat ini.`:''}</p><button class="lg-submit" type="button" id="tungguLagi">Coba lagi sekarang</button></div></section>`);
+ $('#tungguLagi').onclick=()=>location.reload();
+}
+async function sampaiTerjawab(minta,ms){
+ for(let i=0;;i++){
+  try{return await batas(minta(),ms)}catch(ex){if(!macet(ex))throw ex}
+  tungguView();await sleep(Math.min(20000,3000*(i+1))+Math.random()*3000);
+ }
+}
+let mulaiSedang=null;
+const start=()=>mulaiSedang||(mulaiSedang=mulai().finally(()=>{mulaiSedang=null}));
+async function mulai(){
+ sessLeaving=false;const lambat=setTimeout(()=>{if(!state.me)tungguView()},6000);
+ try{
+ const {data:{session},error}=await sampaiTerjawab(async()=>{const r=await sb.auth.getSession();if(!r.data?.session&&r.error&&hasLogin()&&macet(r.error))throw r.error;return r},15000);
+ clearTimeout(lambat);
+ if(!session){if(hasLogin()&&netDown(error))return offlineView();loginView();return}
+ const lambat2=setTimeout(()=>{if(!state.me)tungguView()},6000);
+ state.page='dashboard';
+  try{state.me=await sampaiTerjawab(()=>silently(()=>rpc('me')),20000)}finally{clearTimeout(lambat2)}
+  state.stores=state.me.stores||[];state.store=state.me.store_code||state.stores[0]?.code||'';shell();hppInit();await render();startPresence();startSync();startV50()}
+ catch(ex){clearTimeout(lambat);if(netDown(ex))return offlineView();if(/^PGRST30/.test(ex.code||''))return loginView('Sesi berakhir. Silakan masuk lagi.');loginView('Login berhasil, tetapi '+ex.message);toast(ex.message,true)}
 }
 const PAGE={
  dashboard:['Dashboard','Ringkasan operasional Stock Opname'],
@@ -3714,7 +3737,7 @@ new MutationObserver(()=>{
 }).observe(root,{childList:true,subtree:true});
 
 /* ---------- Mulai ---------- */
-(async()=>{const {data:{session}}=await sb.auth.getSession();if(session)await start();else if(navigator.onLine===false&&hasLogin())offlineView();else loginView()})();
+setTimeout(start); // v098: setelah seluruh berkas selesai dibaca
 
 /* ---------- Cakupan Item (v56): satu tampilan sederhana ----------
    Kartu angka = tombol filter, satu jalan untuk Lewati (panduan "Barang tidak ada"), tindakan massal hanya
