@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261231-v094';
+export const APP_VERSION='20261231-v095';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -35,7 +35,7 @@ const $=sel=>document.querySelector(sel);
 const $$=sel=>Array.from(document.querySelectorAll(sel));
 const toast=(s,isErr=false)=>{const el=$('#toast');el.textContent=s;el.className='toast'+(isErr?' error':'');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.add('hidden'),5500)};
 const busy=d=>{inflight=Math.max(0,inflight+d);const p=$('#progress');if(p)p.classList.toggle('on',inflight>0)};
-const SYNC_RPCS=new Set(['upload','add_items','put_items','grand_dobel','team_done','start','start_cycle','start_cycle_checked','submit','submit_free','reason_all','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_revalidate_export','grand_satu_ulang','ba_create','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
+const SYNC_RPCS=new Set(['upload','add_items','put_items','grand_dobel','team_done','start','start_cycle','start_cycle_checked','submit','submit_free','reason_all','grand_submit','approve','recount','validate_edit','validate_line','schedule_create','schedule_update','grand_schedule_save','jadwal_tambahan','grand_start','schedule_delete','archive_cycles','hard_delete','unlock','ba_revalidate','ba_revalidate_export','grand_satu_ulang','ba_create','ba_sign','ba_sign_bulk','ba_reason_set','ba_adjust','ba_adjust_bulk','ba_clean','assign_user','set_store_spv','set_store_area','rounds_resync','item_lock_override','item_lock_override_filter','skip_items','activate_user','store_save','store_delete','user_access_save','store_spv_set','inventory_clear','archive_restore','pos_team_set']);
 // v45: Cache pendek HANYA untuk read-only ringkasan; bukan input, Counting, Validasi,
 // BA, Tracking, atau Cakupan. Semua cache di memori tab, tidak disimpan lintas login.
 const REPORT_CACHE_MS=30000;
@@ -3938,7 +3938,7 @@ async function cakupanGabungan({live,stale,list,awal}){
  const p=gcovPct(d.sudah,inv),dinilai=Number(d.tally)+Number(d.selisih),pick=so.find(x=>x.id===g.team),by=new Map(so.map(x=>[x.id,x]));
  const bisaIsi=nb64State!==false&&list.some(r=>r.status==='COUNTING');
  const f=(v,t)=>`<button class="link-btn" data-act="gcov-filter" data-v="${v}">${t}</button>`;
- const info=[Number(d.luar)?`<b>${n(d.luar)} SKU inventory belum masuk jadwal mana pun.</b> ${btn('Buat jadwal atau masukkan','luar-jadwal','link-btn',{store:c.store}).replace('btn link-btn','link-btn')} ${f('LUAR','Lihat SKU')}`:'',
+ const info=[Number(d.luar)?`<b>${n(d.luar)} SKU inventory belum masuk jadwal mana pun.</b> ${btn('Buat jadwal atau masukkan','luar-jadwal','link-btn',{store:c.store}).replace('btn link-btn','link-btn')} <span aria-hidden="true">|</span> ${f('LUAR','Lihat SKU')}`:'',
   Number(d.lama)?`<b>${n(d.lama)} SKU ada di SO tetapi tidak ada di inventory terbaru</b>, biasanya karena ganti nama. ${Number(d.lama_isi)?`${n(d.lama_isi)} sudah dihitung dan hitungannya tetap tersimpan. `:''}${f('LAMA','Lihat SKU')}`:'',
   Number(d.curiga)?`<b>${n(d.curiga)} SKU mungkin terhitung dobel.</b> Totalnya lebih, dan menjadi pas bila satu pos tidak dihitung. Cek apakah rak yang sama dihitung dua pos. ${f('CURIGA','Lihat SKU')}`:'',
   Number(d.stokbeda)?`<b>${n(d.stokbeda)} SKU punya stok sistem berbeda antar jadwal</b>, karena inventory diunggah lagi saat SO berjalan. Yang dipakai adalah stok dari jadwal yang terakhir dimulai. ${f('STOKBEDA','Lihat SKU')}`:'',
@@ -4290,7 +4290,24 @@ ACT['nb-all-so']=async()=>{
  await nbOutOpen(best,d,sos);
 };
 /* ---------- v94: item yang belum masuk jadwal Grand mana pun: jadikan jadwal tambahan yang terpisah, atau masukkan ke jadwal yang ada ---------- */
-const luarMinta=(store,q,off)=>rpc('grand_cakupan',{p_store:store,p_putaran:null,p_so:null,p_filter:'LUAR',p_search:q,p_offset:off,p_limit:200});
+// v095: daftar ini punya fungsi ringan sendiri (SQL 095), tidak lagi menghitung ulang seluruh cakupan toko.
+let s95State=null;
+async function luarMinta(store,q,off){
+ if(s95State!==false){
+  try{const d=await rpc('item_luar',{p_store:store,p_search:q,p_offset:off,p_limit:2000});s95State=true;return d}
+  catch(ex){if(!rpcMissing(ex,'item_luar'))throw ex;s95State=false;state.online=true}
+ }
+ return rpc('grand_cakupan',{p_store:store,p_putaran:null,p_so:null,p_filter:'LUAR',p_search:q,p_offset:off,p_limit:200});
+}
+async function jadwalTambahan(store,tgl,nm,skus){
+ if(s95State!==false){
+  try{return await rpc('jadwal_tambahan',{p_store:store,p_date:tgl,p_notes:nm,p_skus:skus})}
+  catch(ex){if(!rpcMissing(ex,'jadwal_tambahan'))throw ex;s95State=false;state.online=true}
+ }
+ const a={p_store:store,p_date:tgl,p_start:null,p_end:null,p_notes:nm,p_rule:{categories:[],colors:{},skus},p_teams:null};
+ if(g59State!==false)try{return await rpc('grand_schedule_save',{p_cycle:null,...a})}catch(ex){if(!g51Missing(ex))throw ex;g59State=false;state.online=true}
+ return rpc('schedule_create',{...a,p_type:'GRAND'});
+}
 ACT['luar-jadwal']=async el=>{
  const store=el.dataset.store;let d;
  try{d=await luarMinta(store,'',0)}catch(ex){if(!rpcMissing(ex,'grand_cakupan'))throw ex;state.online=true;if(state.page==='coverage')return ACT['nb-all-so']();throw Error('Jalankan SQL 202612310091_cakupan_gabungan.sql dulu.')}
@@ -4306,7 +4323,7 @@ ACT['luar-jadwal']=async el=>{
   </div>
   <div class="luar-isi" id="luarBaru"><label>Tanggal SO<input type="date" id="luarTgl" class="input" value="${iso(new Date())}"/></label><label>Nama tim atau catatan<input id="luarNm" class="input" maxlength="120" value="Jadwal tambahan"/></label></div>
   <div class="luar-isi" id="luarAda" hidden><label>Jadwal tujuan<select id="luarSo" class="input select">${sos.map(r=>`<option value="${escapeHTML(r.id)}">${escapeHTML(r.no)} · ${escapeHTML(tim(r).join(', ')||r.notes||r.pic||CYC_LAB[r.status])}</option>`).join('')}</select></label><label id="luarTimL" hidden>Tim<select id="luarTim" class="input select"></select></label></div>
-  <form class="toolbar" id="luarCari"><input id="luarQ" class="input grow" maxlength="120" placeholder="Cari nama item" autocomplete="off"/><button class="btn outline">Cari</button></form>
+  <form class="toolbar" id="luarCari"><input id="luarQ" class="input grow" maxlength="120" placeholder="Cari nama atau kategori" autocomplete="off"/><button class="btn outline">Cari</button></form>
   <label class="nb-all"><input type="checkbox" id="luarSemua"/> <b id="luarSemuaL"></b></label><div id="luarList"></div>`,'<button class="btn primary" id="luarGo"></button>');
  const go=$('#luarGo'),paint=()=>{
   const k=list.filter(x=>pilih.has(x.sku)).length,a=$('#luarSemua');a.checked=!!list.length&&k===list.length;a.indeterminate=k>0&&k<list.length;
@@ -4314,7 +4331,7 @@ ACT['luar-jadwal']=async el=>{
   go.disabled=!pilih.size;go.textContent=tuju==='BARU'?`Buat jadwal ${n(pilih.size)} item`:`Masukkan ${n(pilih.size)} item`;
   ov.querySelectorAll('[name="luarSku"]').forEach(c=>{c.checked=pilih.has(c.value)});
  },draw=()=>{
-  $('#luarList').innerHTML=`${ada>list.length?`<p class="small muted">Tampil ${n(list.length)} dari ${n(ada)} item.</p>`:''}${list.map(x=>`<label class="luar-item"><input type="checkbox" name="luarSku" value="${escapeHTML(x.sku)}"/><span><b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')}</small></span></label>`).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>'}`;paint();
+  $('#luarList').innerHTML=`${ada>Math.min(200,list.length)?`<p class="small muted">Tampil ${n(Math.min(200,list.length))} dari ${n(ada)} item. Pilih semua tetap mencakup seluruhnya.</p>`:''}${list.slice(0,200).map(x=>`<label class="luar-item"><input type="checkbox" name="luarSku" value="${escapeHTML(x.sku)}"/><span><b>${escapeHTML(x.name)}</b><small>${escapeHTML(String(x.category||'').trim()||'(Tanpa kategori)')}</small></span></label>`).join('')||'<div class="empty small">Tidak ada item yang cocok.</div>'}`;paint();
  },tujuan=()=>{
   tuju=ov.querySelector('[name="luarT"]:checked').value;$('#luarBaru').hidden=tuju!=='BARU';$('#luarAda').hidden=tuju!=='ADA';
   const t=tim(sos.find(r=>r.id===$('#luarSo').value)),l=$('#luarTimL'),x=$('#luarTim');l.hidden=!t.length;
@@ -4340,16 +4357,15 @@ ACT['luar-jadwal']=async el=>{
    if(tuju==='ADA'){
     const so=sos.find(r=>r.id===$('#luarSo').value),t=$('#luarTim').value;
     if(tim(so).length&&!t){$('#luarTim').focus();throw Error('Pilih tim yang akan menghitung item ini.')}
-    const o=await nb64Rpc('put_items',{p_cycle:so.id,p_skus:skus,p_team:t});if(!o)throw Error('Jalankan SQL 064 dulu untuk memasukkan item ke jadwal yang ada.');
-    ov.remove();toast(`${n(o.added)} item dimasukkan ke ${so.no}. Hitungan yang sudah diisi tidak berubah.`);
+    const o=await batchRpc('put_items',skus,c=>({p_cycle:so.id,p_skus:c,p_team:t}),'added','Memasukkan',150);
+    ov.remove();toast(`${n(o.done)} item dimasukkan ke ${so.no}. Hitungan yang sudah diisi tidak berubah.`);
    }else{
     const tgl=$('#luarTgl').value,nm=$('#luarNm').value.trim();if(!tgl)throw Error('Isi tanggal SO.');
-    const a={p_store:store,p_date:tgl,p_start:null,p_end:null,p_notes:nm||'Jadwal tambahan',p_rule:{categories:[],colors:{},skus},p_teams:null};
-    const o=await g59Ready(store)?await rpc('grand_schedule_save',{p_cycle:null,...a}):await rpc('schedule_create',{...a,p_type:'GRAND'});
+    const o=await jadwalTambahan(store,tgl,nm||'Jadwal tambahan',skus);
     if(!o?.cycle_id)throw Error('Server belum mengonfirmasi jadwal. Periksa SO Schedule sebelum mengulang.');
     ov.remove();state.sch.folders={...state.sch.folders,[store]:true};state.sch.justCreated={id:o.cycle_id,store,date:tgl};typeTabs().sch='GRAND';
     const no=assignNo(await listSO({store,open:true}).catch(()=>[])).find(r=>r.id===o.cycle_id)?.no||'Jadwal tambahan';
-    nbModal('luarOk','Jadwal tambahan dibuat',nama,`<div class="note success"><b>${escapeHTML(no)}</b> berisi ${n(o.scope_count||skus.length)} item. Klik Proses di SO Schedule untuk mulai menghitung.</div>`,`<button class="btn primary" data-act="luar-buka" data-store="${escapeHTML(store)}">Buka SO Schedule</button>`);
+    nbModal('luarOk','Jadwal tambahan dibuat',nama,`<div class="note success"><b>${escapeHTML(no)}</b> berisi ${n(o.scope_count||skus.length)} item.${Number(o.dilewati)?` ${n(o.dilewati)} item dilewati karena baru saja masuk jadwal lain.`:''} Klik Proses di SO Schedule untuk mulai menghitung.</div>`,`<button class="btn primary" data-act="luar-buka" data-store="${escapeHTML(store)}">Buka SO Schedule</button>`);
    }
    await render();
   }catch(ex){showErr(ex);if(go.isConnected){go.disabled=false;go.textContent=lama}}
@@ -4523,8 +4539,8 @@ async function rpcRetry(name,args,tries=3){
 // v49b: kirim item per paket kecil, berurutan. Jika satu paket timeout, paket dipecah dua
 // dan diulang (aman: transaksi yang timeout dibatalkan utuh oleh database). Broadcast sinkron
 // ke perangkat lain dikirim sekali di akhir agar database tidak dibanjiri refresh.
-async function batchRpc(name,items,argsFor,countKey,label){
- const total=items.length;let size=Math.min(SKIP_BATCH,total)||1,i=0,done=0,sent=0,tmo=0;
+async function batchRpc(name,items,argsFor,countKey,label,awal=SKIP_BATCH){
+ const total=items.length;let size=Math.min(awal,total)||1,i=0,done=0,sent=0,tmo=0;
  state.syncMute=true;
  try{
   while(i<total){
@@ -4542,7 +4558,7 @@ async function batchRpc(name,items,argsFor,countKey,label){
    }
   }
   return {done,sent};
- }finally{state.syncMute=false;if(sent)notifySync(name,items.length?argsFor([]).p_store:null);}
+ }finally{state.syncMute=false;if(sent)notifySync(name,items.length?syncStoreOf(argsFor([])):null);}
 }
 const skipInBatches=async(store,items,reason)=>{const r=await batchRpc('skip_items',items,chunk=>({p_store:store,p_items:chunk,p_reason:reason}),'skipped','Lewati');return {skipped:r.done,sent:r.sent}};
 // Ambil seluruh hasil (semua halaman) dari RPC yang memakai p_offset/p_limit.
