@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261231-v098';
+export const APP_VERSION='20261231-v099';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -45,11 +45,11 @@ let reportGeneration=0;
 function invalidateReportCache(){soCache.clear();satu.at=0;s88Nama.at=0;reportGeneration++;reportCache.clear();reportPending.clear()}
 /* v096: ringkasan berat yang jarang berubah disimpan lebih lama. Perputaran SO hanya berubah saat ada SO Approved: 10 menit.
    Analitik toko dipakai ulang 2 menit hanya untuk penyegaran di belakang layar. Tombol Refresh dan aksi sendiri selalu mengambil baru. */
-const awetCache=new Map(),AWET={rotation_dashboard:600000,store_analytics:120000};
+const awetCache=new Map(),AWET={rotation_dashboard:600000,store_analytics:120000,hpp_dash:600000};
 async function reportRpc(name,args={}){
  const lama=AWET[name];if(!lama)return reportAmbil(name,args);
  const k=(state.me?.id||'')+name+'|'+JSON.stringify(args),hit=awetCache.get(k);
- if(hit&&Date.now()-hit.at<lama&&(silentNow||name==='rotation_dashboard'))return hit.data;
+ if(hit&&Date.now()-hit.at<lama&&(silentNow||name==='rotation_dashboard'||name==='hpp_dash'))return hit.data;
  const data=await reportAmbil(name,args);awetCache.set(k,{at:Date.now(),data});return data;
 }
 async function reportAmbil(name,args={}){
@@ -141,7 +141,7 @@ const rpc=async(name,args={})=>{const show=!silentNow;if(show)busy(1);try{
  }
  if(error){if(!error.code)state.online=false;const ex=new Error(error.message||'Terjadi kesalahan server');ex.code=error.code||'';throw ex}
  state.online=true;
- if(SYNC_RPCS.has(name)){awetCache.clear();warnaCache.clear();invalidateReportCache();snaps.clear();trackCache.clear();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
+ if(SYNC_RPCS.has(name)){awetCache.clear();nilaiD.at=0;warnaCache.clear();invalidateReportCache();snaps.clear();trackCache.clear();if(!state.syncMute)notifySync(name,syncStoreOf(args))}
  else if(name==='save_counts'||name==='save_row_with_status'||name==='save_pos'||name==='save_pos_team')invalidateReportCache();
  return data;
 }finally{if(show)busy(-1)}};
@@ -464,7 +464,7 @@ const PAGE={
  repeat:['Selisih Berulang','Item yang selisih lagi setelah pernah di-SO: tanggal SO, PIC, alasan, dan catatan berulang'],
  validation:['Validasi SPV','Review hasil counting toko, validasi selisih, lalu approve SO'],
  export:['Export & Pembersihan','Export hasil SO APPROVED ke CSV, lalu bersihkan detail dari database'],
- hpp:['Nilai HPP','HPP per item dan nilai persediaan. Hanya terlihat oleh akun yang diberi izin HPP'],
+ hpp:['Nilai HPP','HPP per item dan nilai persediaan. Hanya terlihat oleh akun Master yang diberi izin HPP'],
  upload:['Upload Inventory','Ganti inventory aktif toko. System qty SO yang berjalan ikut diperbarui sampai SUBMITTED'],
  ba:['Berita Acara','Approval berjenjang SPV lalu Manager, dan checklist adjustment per BA'],
  admin:['Manajemen Akses','Aktivasi user, SPV Mapping per toko, dan audit aktivitas'],
@@ -514,7 +514,7 @@ async function softRefresh(){
  if(!state.stores.some(x=>x.code===state.store))state.store=me.store_code||state.stores[0]?.code||'';
  await refreshDashboard();
 }
-ACT['refresh']=async()=>{awetCache.clear();warnaCache.clear();semuaData=null;try{await softRefresh();if(await render()!==false)toast('Data diperbarui dari server')}catch(ex){showErr(ex)}};
+ACT['refresh']=async()=>{awetCache.clear();nilaiD.at=0;warnaCache.clear();semuaData=null;try{await softRefresh();if(await render()!==false)toast('Data diperbarui dari server')}catch(ex){showErr(ex)}};
 ACT['app-reset']=()=>{location.reload()};
 ACT['logout']=async()=>{sessLeaving=true;$('#appSheet')?.remove();covLiveStop();stopPresence();stopSync();stopV50();leaveCountChannel();invalidateReportCache();snaps.clear();trackCache.clear();trackOpt.clear();hppHapus();await sb.auth.signOut();state.me=null;loginView()};
 function updateNav(){const el=$('#nav');if(!el)return;let last='',html='';const b=state.badges;
@@ -740,7 +740,7 @@ ACT['track-next']=async()=>{const t=state.tracking;if(t.offset+50>=Number(t.data
 function accuracyOf(k){
  const sku=k.appr_total>0?k.appr_tally/k.appr_total:null;
  const qty=k.appr_sys_qty>0?Math.max(0,1-k.appr_abs_qty/k.appr_sys_qty):(k.appr_total>0&&k.appr_abs_qty===0?1:null);
- const val=k.appr_sys_value>0?Math.max(0,1-k.appr_abs_value/k.appr_sys_value):(k.appr_total>0&&k.appr_abs_value===0?1:null);
+ const val=k.appr_sys_value>0?Math.max(0,1-k.appr_abs_value/k.appr_sys_value):null;
  return{sku,qty,val};
 }
 const accOf=r=>accuracyOf(r);
@@ -789,7 +789,7 @@ function storeCard(s){const pv=s.total?Math.round(100*s.done/s.total):0;
  ${s.total?`<div class="sc-line">${ring(pv,pv+'%',pv===100?'baik':'')}<span><b>${n(s.done)}</b> dari ${n(s.total)} item selesai</span></div>`:''}</div>`;
 }
 function analyticsRows(rows){
- return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td>${accCell(a.sku,subSkuT(r.appr_tally,r.appr_total))}${accCell(a.qty,subQtyT(apprQty(r)))}<td class="num">${PA(a.val)}</td><td class="num">${signed(r.net_qty_diff)}</td><td class="num">${rp(r.abs_value)}</td></tr>`}).join('');
+ return rows.map(r=>{const a=accOf(r);return `<tr><td><b>${escapeHTML(r.name)}</b><br><small class="muted">${escapeHTML(r.code)}</small></td><td>${escapeHTML(r.area||'—')}</td><td>${escapeHTML(r.spv||'—')}</td><td class="num">${n(r.so_total)}</td><td class="num">${n(r.so_approved)}</td>${accCell(a.sku,subSkuT(r.appr_tally,r.appr_total))}${accCell(a.qty,subQtyT(apprQty(r)))}${isAdmin()?`<td class="num">${PA(a.val)}</td>`:''}<td class="num">${signed(r.net_qty_diff)}</td>${isAdmin()?`<td class="num">${nilaiD.data?.hpp?rp(r.abs_value):'—'}</td>`:''}</tr>`}).join('');
 }
 const ringCls=p=>p==null?'kosong':p>=.95?'baik':p>=.85?'sedang':'kurang';
 function barHTML(v){if(v==null)return "";const x=Math.round(v*100);return `${rel([[x,'r-isi']],'mini-bar')}`}
@@ -859,7 +859,7 @@ function chartTabHTML(d,rows,trend){
   ${trendCard('sku',L_SKU,'Item cocok dibanding item dihitung.')}
   ${trendCard('qty',L_QTY,'Jumlah pcs selisih dibanding stok sistem.')}
   <div class="card chart-card"><div class="card-head"><div><h3>Volume SO Approved</h3><p class="muted small">Jumlah SO APPROVED per periode.</p></div></div>${volHTML}</div>
-  <div class="card chart-card"><div class="card-head"><div><h3>Nilai Selisih per Toko</h3><p class="muted small">Kekurangan dan kelebihan stok pada SO APPROVED.</p></div></div>${valHTML}</div>
+  ${isAdmin()?`<div class="card chart-card"><div class="card-head"><div><h3>Nilai Selisih per Toko</h3><p class="muted small">Kekurangan dan kelebihan stok pada SO yang sudah Submit atau Approved, berdasarkan HPP.</p></div></div>${nilaiD.data?.hpp?valHTML:`<div class="empty">${nilaiKet(rows)}</div>`}</div>`:''}
  </div>`;
 }
 // v70: semua data Dashboard diminta sekaligus, bukan satu per satu
@@ -875,6 +875,30 @@ function dashReqs(){
   // v83: tabel perputaran hanya tambahan. Bila gagal, bagian Dashboard lain tetap tampil.
   d.tab==='kpi'?reportRpc('rotation_dashboard').catch(ex=>{if(!ex.code)throw ex;state.online=true;return null}):Promise.resolve([]),refreshDashboard()];
 }
+/* v099: nilai rupiah Dashboard dihitung server dari HPP dan hanya untuk akun Master (Admin) berizin HPP.
+   Diminta setelah Dashboard tampil, paling sering sekali per 10 menit, dan hanya disimpan di memori tab. */
+const NILAI_F=['appr_sys_value','appr_abs_value','missing_value','surplus_value','abs_value'];
+let nilaiD={key:'',at:0,data:null,err:''};
+const nilaiArgs=()=>{const d=state.dash,[from,to]=rangeBounds(d.range);return {p_type:d.type||null,p_from:from,p_to:to}};
+const nilaiKunci=a=>state.me.id+JSON.stringify(a);
+function nilaiMuat(){
+ const a=nilaiArgs(),key=nilaiKunci(a);
+ if(nilaiD.key===key&&nilaiD.at>Date.now()-(nilaiD.err==='gagal'?60000:600000))return;
+ const lama=nilaiD.key===key?nilaiD.data:null;nilaiD={key,at:Date.now(),data:lama,err:''};
+ const saya=nilaiD;
+ silently(()=>reportRpc('hpp_dash',a)).then(x=>{saya.data=x},ex=>{saya.err=ex.code==='42501'?'izin':rpcMissing(ex,'hpp_dash')||rpcMissing(ex,'hpp_guard')?'sql':'gagal';if(!saya.data||saya.err==='izin')saya.data=null;if(ex.code)state.online=true})
+  .then(()=>{if(nilaiD===saya&&state.me&&state.page==='dashboard')return silently(showDashboard)}).catch(()=>{});
+}
+function nilaiKet(rows,semua){
+ const x=nilaiD;
+ if(x.err==='izin')return 'Nilai rupiah belum dibuka untuk akun ini. Centang <b>Lihat HPP</b> pada akun Anda di menu Manajemen Akses.';
+ if(x.err==='sql')return 'Nilai rupiah belum aktif. Jalankan SQL <b>202612310099_nilai_khusus_master.sql</b> di Supabase, lalu Refresh.';
+ if(x.err&&!x.data)return 'Nilai rupiah belum bisa diambil dari server. Dicoba lagi otomatis.';
+ if(!x.data)return 'Menghitung nilai rupiah…';
+ if(!x.data.hpp)return 'Belum ada HPP. Unggah file Item Library di menu <b>Nilai HPP</b>.';
+ const kode=new Set(rows.map(y=>y.code)),t=x.data.toko.filter(y=>semua||kode.has(y.code)),jml=k=>t.reduce((q,y)=>q+Number(y[k]),0),tanpa=jml('tanpa'),kosong=jml('kosong');
+ return `🔒 Hanya terlihat oleh akun Master. Dihitung dengan HPP terbaru di menu Nilai HPP.${tanpa?` <b>${n(tanpa)} item selisih belum punya HPP</b>, jadi belum ikut dihitung.`:''}${kosong?` ${n(kosong)} SO lama sudah dibersihkan detailnya, jadi nilainya tidak ada.`:''}`;
+}
 async function showDashboard(){
  const live=viewTicket();
  const d=state.dash,[kpiRpc,analytics,trend,rotation]=await Promise.all(dashReqs());
@@ -882,11 +906,13 @@ async function showDashboard(){
  if(d.spv&&!spvs.includes(d.spv))d.spv='';
  const bySpv=r=>!d.spv||spvOf(r).includes(d.spv);
  if(d.store&&!analytics.some(r=>r.code===d.store&&bySpv(r)))d.store='';
- const rows=analytics.filter(r=>bySpv(r)&&(!d.store||r.code===d.store));
+ const mst=isAdmin(),nilS=mst&&nilaiD.key===nilaiKunci(nilaiArgs())&&nilaiD.data?.hpp?new Map(nilaiD.data.toko.map(x=>[x.code,x])):null;
+ const isiNilai=(r,x)=>({...r,...Object.fromEntries(NILAI_F.map(f=>[f,Number(x?.[f])||0]))}),rpN=(v,t)=>nilS?rp(v,t):'—';
+ const rows=analytics.filter(r=>bySpv(r)&&(!d.store||r.code===d.store)).map(r=>isiNilai(r,nilS?.get(r.code)));
  const codes=new Set(rows.map(r=>r.code));
  const cards=state.dashboard.filter(s=>codes.has(s.code));
  // KPI: tanpa filter memakai RPC kpi; dengan filter SPV/toko dijumlahkan dari baris toko terpilih.
- const k=(d.spv||d.store)?sumKpi(rows):kpiRpc;
+ const k=(d.spv||d.store)?sumKpi(rows):isiNilai(kpiRpc,nilS&&sumKpi([...nilS.values()]));
  const a=accuracyOf(k),tot=k.so_total,fin=k.so_finished;
  const kpi=(cls,label,value,sub,p,netral)=>`<div class="kpi ${cls} pakai-ring">${ring(p==null?0:p*100,value,p==null?'kosong':netral?'':ringCls(p))}<div><div class="kpi-l">${label}</div><div class="kpi-s">${sub}</div></div></div>`;
  const vol=(cls,label,value,sub)=>`<div class="vol ${cls}"><div class="vol-l">${label}</div><div class="vol-v">${value}</div><div class="vol-s">${sub}</div></div>`;
@@ -897,7 +923,7 @@ async function showDashboard(){
   <div class="kpis">
    ${kpi('o',L_SKU,PA(a.sku),`<span class="acc-sub">${subSku(k.appr_tally,k.appr_total)}</span>`,a.sku)}
    ${kpi('g',L_QTY,PA(a.qty),`<span class="acc-sub">${apprQty(k)?`<i><strong>${n(k.appr_abs_qty)}</strong> pcs selisih</i><i>dari ${n(k.appr_sys_qty)} pcs</i>`:'<i>Belum ada SO Approved</i>'}</span>`,a.qty)}
-   ${kpi('o','Akurasi Nilai',PA(a.val),`<span class="acc-sub">${a.val==null?'<i>Belum ada SO Approved</i>':`<i>Selisih <strong>${rp(k.appr_abs_value)}</strong></i><i>nilai persediaan</i>`}</span>`,a.val)}
+   ${mst?kpi('o','Akurasi Nilai',PA(a.val),`<span class="acc-sub">${!nilS?'<i>Berdasarkan HPP</i>':a.val==null?'<i>Belum ada SO Approved</i>':`<i>Selisih <strong>${rp(k.appr_abs_value)}</strong></i><i>dari ${rp(k.appr_sys_value)}</i>`}</span>`,a.val):''}
    ${kpi('a','SO Approved',tot?P(k.so_approved<tot?Math.min(k.so_approved/tot,.999):1):'—',`<span class="acc-sub"><i><b>${n(k.so_approved)}</b> dari ${n(tot)} SO</i><i>${n(k.so_submitted)} menunggu validasi SPV</i></span>`,tot?k.so_approved/tot:null,1)}
   </div>
   <div class="sec-title">Volume & Progress</div>
@@ -906,14 +932,16 @@ async function showDashboard(){
    ${vol('g','Completion',P(tot?fin/tot:null),`${n(fin)} SO selesai (SUBMITTED/APPROVED)`)}
    ${vol('o','Item Counted',n(k.sku_done),'Total Item pada SO yang selesai')}
    ${vol('a','Net Variance Qty',signed(k.net_qty_diff),'Actual Qty − System Qty')}
+   ${mst?'':vol('a','Overdue',n(k.so_overdue),'SO terjadwal yang sudah lewat tanggal')}
   </div>
-  <div class="sec-title">Financial & Risiko</div>
+  ${mst?`<div class="sec-title">Financial & Risiko</div>
   <div class="vols">
-   ${vol('r','Gross Missing',rp(-k.missing_value),'Nilai kekurangan stok')}
-   ${vol('g','Surplus',rp(k.surplus_value,true),'Nilai kelebihan stok')}
-   ${vol('r','Total Value Loss',rp(k.abs_value),'Total nilai selisih absolut')}
+   ${vol('r','Gross Missing',rpN(-k.missing_value),'Nilai kekurangan stok')}
+   ${vol('g','Surplus',rpN(k.surplus_value,true),'Nilai kelebihan stok')}
+   ${vol('r','Total Value Loss',rpN(k.abs_value),'Total nilai selisih absolut')}
    ${vol('a','Overdue',n(k.so_overdue),'SO terjadwal yang sudah lewat tanggal')}
   </div>
+  <p class="small muted hpp-ket">${nilaiKet(rows,!d.spv&&!d.store)}</p>`:''}
   <div class="sec-title">Ringkasan Toko <small>Progress SO berjalan per toko (status terkini)</small></div>
   <div class="store-grid" ${gridStyle(cards.length)}>${cards.length?cards.map(storeCard).sort((a,b)=>b.includes('class="ring')-a.includes('class="ring')).join(''):'<div class="empty">Belum ada toko untuk filter ini.</div>'}</div>
   <div class="sec-title">Perputaran SO per Item & Toko <small>Riwayat hasil fisik SO APPROVED yang masih memiliki detail; tidak menghitung jadwal dan item dilewati.</small></div>
@@ -928,12 +956,12 @@ async function showDashboard(){
  if(d.tab==='acc'){
   const areaList=areaRows(rows);
   body=`<div class="sec-title">Akurasi per Area <small>${escapeHTML(rangeSummary(d.range))}</small></div>
-  <div class="tablewrap"><table class="fit"><thead><tr><th>Area</th><th class="num">Toko</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th></tr></thead><tbody>
-  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td>${accCell(x.sku,subSkuT(m.appr_tally,m.appr_total))}${accCell(x.qty,subQtyT(apprQty(m)))}<td class="num">${PA(x.val)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
+  <div class="tablewrap"><table class="fit"><thead><tr><th>Area</th><th class="num">Toko</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th>${mst?'<th class="num">Akurasi Nilai</th>':''}</tr></thead><tbody>
+  ${areaList.map(m=>{const x=accuracyOf({appr_total:m.appr_total,appr_tally:m.appr_tally,appr_sys_qty:m.appr_sys_qty,appr_abs_qty:m.appr_abs_qty,appr_sys_value:m.appr_sys_value,appr_abs_value:m.appr_abs_value});return `<tr><td><b>${escapeHTML(m.area)}</b></td><td class="num">${n(m.stores)}</td><td>${escapeHTML([...m.spv].join(', ')||'—')}</td><td class="num">${n(m.so_total)}</td><td class="num">${n(m.so_approved)}</td>${accCell(x.sku,subSkuT(m.appr_tally,m.appr_total))}${accCell(x.qty,subQtyT(apprQty(m)))}${mst?`<td class="num">${PA(x.val)}</td>`:''}</tr>`}).join('')||'<tr><td colspan="8" class="empty">Belum ada data pada periode ini.</td></tr>'}
   </tbody></table></div>
   <div class="sec-title">Akurasi per Toko</div>
-  <div class="tablewrap"><table class="fit"><thead><tr><th>Toko</th><th>Area</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th><th class="num">Akurasi Nilai</th><th class="num">Net Qty</th><th class="num">Value Loss</th></tr></thead><tbody>${analyticsRows(rows)||'<tr><td colspan="10" class="empty">Belum ada data pada periode ini.</td></tr>'}</tbody></table></div>
-  <p class="footerhint">Akurasi hanya dihitung dari SO berstatus APPROVED pada periode yang dipilih. SO yang sudah dibersihkan tetap dihitung dari ringkasannya.</p>`;
+  <div class="tablewrap"><table class="fit"><thead><tr><th>Toko</th><th>Area</th><th>SPV</th><th class="num">SO</th><th class="num">Approved</th><th class="num">${L_SKU}</th><th class="num">${L_QTY}</th>${mst?'<th class="num">Akurasi Nilai</th>':''}<th class="num">Net Qty</th>${mst?'<th class="num">Value Loss</th>':''}</tr></thead><tbody>${analyticsRows(rows)||'<tr><td colspan="10" class="empty">Belum ada data pada periode ini.</td></tr>'}</tbody></table></div>
+  <p class="footerhint">Akurasi hanya dihitung dari SO berstatus APPROVED pada periode yang dipilih. SO yang sudah dibersihkan tetap dihitung dari ringkasannya.</p>${mst?`<p class="footerhint">${nilaiKet(rows)}</p>`:''}`;
  }
  if(d.tab==='wf'){
   const wfT=k.so_scheduled+k.so_running+k.so_submitted+k.so_approved,step=(label,val,tone)=>`<div class="wf ${tone}"><small>${label}</small><b>${n(val)}</b>${rel([[wfT?100*val/wfT:0,'w-'+tone]])}<span>${wfT?Math.round(100*val/wfT):0}% dari semua SO</span></div>`;
@@ -959,6 +987,7 @@ async function showDashboard(){
  <div class="card tabs-card"><span class="tabs-lbl">ANALISA</span>${tabs.map(([id,l])=>`<button class="tab ${d.tab===id?'on':''}" data-act="dash-tab" data-tab="${id}">${l}</button>`).join('')}</div>
  ${body}`;
  if(d.tab==='act'&&isAdmin())loadAudit().catch(()=>{});
+ if(mst&&['kpi','chart','acc'].includes(d.tab))nilaiMuat();
 }
 CHG['dash-spv']=async()=>{state.dash.spv=$('#dSpv').value;state.dash.store='';await showDashboard()};
 CHG['dash-filter']=async()=>{state.dash.store=$('#dStore').value;state.dash.type=$('#dType').value;await showDashboard()};
@@ -2712,11 +2741,12 @@ function valAcc(r){const t=(r.tally||0)+(r.variance||0);return t?(r.tally||0)/t:
 /* ---------- v73: urutan di Validasi. Pilihan diingat per perangkat. ---------- */
 const VAL_SORT=[['NAMA','Nama A-Z'],['SELISIH','Selisih terbanyak'],['KURANG','Kurang terbanyak'],['LEBIH','Lebih terbanyak'],['NILAI','Nilai selisih terbesar'],['ALASAN','Belum ada alasan dulu'],['KATEGORI','Kategori'],['TIM','Tim / POS']];
 const VLIST_SORT=[['BARU','Tanggal terbaru'],['LAMA','Tanggal terlama'],['SELISIH','Selisih terbanyak'],['AKURASI','Akurasi by SKU terendah'],['TOKO','Nama toko']];
+const valSort=()=>isAdmin()?VAL_SORT:VAL_SORT.filter(x=>x[0]!=='NILAI');
 const sortSaved=(key,list)=>{let v='';try{v=localStorage.getItem(key)||''}catch(e){}return list.some(x=>x[0]===v)?v:list[0][0]};
 const sortHTML=(act,list,cur)=>`<label class="sort-by"><span class="small muted">Urutkan</span><select class="input" data-change="${act}">${list.map(([v,l])=>`<option value="${v}" ${v===cur?'selected':''}>${l}</option>`).join('')}</select></label>`;
 // Di layar sempit tabel Validasi digulir di dalam kotaknya sendiri: posisi gulir dijaga saat isi disegar.
 function valKeep(v){
- const w=$('#valTable')?.closest('.tablewrap'),key=[v.cycle,v.offset,v.filter,v.search,sortSaved('tsiSO_valsort',VAL_SORT)].join('|'),x=w?.scrollLeft||0,y=v.viewKey===key?w?.scrollTop||0:0;v.viewKey=key;
+ const w=$('#valTable')?.closest('.tablewrap'),key=[v.cycle,v.offset,v.filter,v.search,sortSaved('tsiSO_valsort',valSort())].join('|'),x=w?.scrollLeft||0,y=v.viewKey===key?w?.scrollTop||0:0;v.viewKey=key;
  return ()=>{const t=$('#valTable')?.closest('.tablewrap');if(t&&(x||y)){t.scrollLeft=x;t.scrollTop=y}};
 }
 // Tinggi header aplikasi dipakai agar judul kolom menempel tepat di bawahnya.
@@ -2731,7 +2761,7 @@ function watchTopbar(){
  const t=$('.topbar');if(!t||!window.ResizeObserver)return;const set=()=>document.documentElement.style.setProperty('--topH',Math.floor(t.getBoundingClientRect().height)+'px');new ResizeObserver(set).observe(t);set()}
 let g73State=null; // false = SQL 073 belum dijalankan
 async function valPage(v){
- const a={p_cycle:v.cycle,p_offset:v.offset,p_limit:50,p_search:v.search,p_filter:v.filter},sort=sortSaved('tsiSO_valsort',VAL_SORT);
+ const a={p_cycle:v.cycle,p_offset:v.offset,p_limit:50,p_search:v.search,p_filter:v.filter},sort=sortSaved('tsiSO_valsort',valSort());
  if(sort!=='NAMA'&&g73State!==false){
   try{const d=await rpc('validation_sorted',{...a,p_sort:sort});g73State=true;return d}
   catch(ex){if(!rpcMissing(ex,'validation_sorted'))throw ex;g73State=false;state.online=true}
@@ -2836,7 +2866,7 @@ async function loadValidation(){
      ?`<td class="num"><input class="input count-num" data-change="val-field" data-f="${k}" type="number" min="0" step="1" inputmode="numeric" value="${x[k]??''}"/></td>`
      :`<td class="num">${x[k]==null?'—':n(x[k])}</td>`).join('')}
    <td class="num"><b>${x.total==null?'—':n(x.total)}</b></td>
-   <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
+   <td class="st-cell"><div class="st-line">${statusCell(x.status,reason)}<span class="delta num ${x.delta<0?'neg':x.delta>0?'pos':''}">${delta}</span></div>${data.sort==='NILAI'&&x.nilai&&state.hpp?`<small class="val-nilai">${rp(x.nilai,true)}</small>`:''}</td>
    <td><textarea class="input reason-in" rows="${Math.min(3,Math.ceil(reason.length/28)||1)}" data-change="val-field" data-f="reason" maxlength="500" placeholder="Alasan" title="${escapeHTML(reason)}" ${editable?'':'disabled'}>${escapeHTML(reason)}</textarea></td></tr>`};
  const html=`<div class="crumb"><button class="btn ghost" data-act="val-back">← Daftar SO</button><span class="muted small">${escapeHTML(labelStore(state.store)||'')}</span></div>
  <div class="mini-row">${mini('','Total Item',n(sum.total_skus),'Seluruh item dalam SO')}${mini('o','Variance',n(variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(tally,complete)}</span>`)}${mini('g',L_QTY,accQHTML(v.cycle,v.accQ?.[v.cycle]),accSHTML(v.cycle,v.accQ?.[v.cycle]))}${mini('a','Belum Lengkap',n(sum.missing_skus),'Posisi belum lengkap')}${mini('r','Blokir Approve',n(sum.blocking_skus),'Approve diblokir bila > 0')}</div><div id="acc69"></div><div id="hppBox"></div>
@@ -2852,7 +2882,7 @@ async function loadValidation(){
     <button class="${v.filter==='VARIANCE'?'on':''}" data-act="val-filter" data-v="VARIANCE">Variance (${n(sum.variance_skus)})</button>
     <button class="${v.filter==='ALL'?'on':''}" data-act="val-filter" data-v="ALL">Semua (${n(sum.total_skus)})</button>
    </div>
-   <input id="valSearch" class="input grow" placeholder="Cari item / nama" value="${escapeHTML(v.search)}"/>${btn('Cari','val-find','outline')}${rstHTML('validation')}${sortHTML('val-sort',VAL_SORT,sortSaved('tsiSO_valsort',VAL_SORT))}</div>${g73State===false?'<div class="note warning small">Urutan belum aktif di server. Admin perlu menjalankan SQL <b>202612290073_urutan_validasi.sql</b> di Supabase.</div>':''}
+   <input id="valSearch" class="input grow" placeholder="Cari item / nama" value="${escapeHTML(v.search)}"/>${btn('Cari','val-find','outline')}${rstHTML('validation')}${sortHTML('val-sort',valSort(),sortSaved('tsiSO_valsort',valSort()))}</div>${g73State===false?'<div class="note warning small">Urutan belum aktif di server. Admin perlu menjalankan SQL <b>202612290073_urutan_validasi.sql</b> di Supabase.</div>':''}
   <div class="tablewrap"><table id="valTable" class="val-table"><colgroup><col class="v-item"/><col class="v-system"/><col class="v-pos"/><col class="v-pos"/><col class="v-pos"/><col class="v-pos"/><col class="v-total"/><col class="v-status"/><col class="v-reason"/></colgroup><thead><tr><th class="item-head">Item & Warna</th><th class="num">System</th>${POS.map(([,l])=>`<th class="num">${l}</th>`).join('')}<th class="num">Total Store</th><th>Status</th><th>Alasan</th></tr></thead><tbody>${data.items.map(rowHTML).join('')||'<tr><td colspan="9" class="empty">Tidak ada item.</td></tr>'}</tbody></table></div>
   <div class="pager"><span class="small muted">${n(data.total_filtered?v.offset+1:0)}–${n(Math.min(v.offset+50,data.total_filtered))} / ${n(data.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','val-prev','outline')}${btn('Berikutnya →','val-next','outline')}</div></div>
   <div class="footerhint">Jika hitungan fisik tim Store salah, pilih <b>Recount ke Store</b> agar tim Store menghitung ulang seluruh item dalam SO ini. Jika hanya koreksi validasi SPV, edit System, posisi, atau Alasan di tabel lalu Approve ulang. Semua tindakan dicatat di audit.</div>
@@ -3044,7 +3074,9 @@ async function showRepeat(){
  else if(r.store&&!state.stores.some(x=>x.code===r.store))r.store='';
  const d=await repeatRpc('repeat_report',{p_store:r.store||null,p_search:r.search,p_min:Number(r.min)||2,p_offset:r.offset,p_limit:50});
  if(!d){live();$('#content').innerHTML=`<div class="card"><div class="note warning">Fitur Selisih Berulang belum aktif. Jalankan SQL <b>202612090049_selisih_berulang.sql</b> di Supabase SQL Editor, lalu Refresh.</div></div>`;return}
- r.data=d;const sm=d.summary||{},rows=d.items||[];const showVal=state.me.role!=='store';
+ r.data=d;const sm=d.summary||{},rows=d.items||[];const showVal=isAdmin()&&!!state.hpp;
+ if(showVal)try{await hppAmbil(rows.map(x=>x.name))}catch(ex){hppTutup(ex)}
+ const nilaiUlang=x=>{const c=hppMap.get(x.name);return c==null?'—':rp((x.history||[]).reduce((t,h)=>t+Math.abs(Number(h.diff)||0),0)*c)};
  const key=x=>x.store_code+'|'+x.sku;
  live();$('#content').innerHTML=`<div class="card track-filter-card">
   <div class="card-head"><div><h3>Item Selisih Berulang</h3><p class="muted small">Item yang selisih di lebih dari satu SO APPROVED. Riwayat tetap tersimpan walau detail SO sudah dibersihkan (sejak SQL 049).</p></div>${btn('⤓ Export CSV Riwayat','repeat-csv','dark')}</div>
@@ -3059,7 +3091,7 @@ async function showRepeat(){
  <div class="card"><div class="card-head"><h3>Daftar Item</h3><span class="muted small">${n(d.total_filtered)} item · 50 per halaman</span></div>
  <div class="tablewrap"><table class="repeat-table"><thead><tr><th>Toko</th><th>Nama Item</th><th>Kategori</th><th class="num">Jumlah Selisih</th><th>SO Pertama</th><th>SO Terakhir</th><th class="num">Net Qty</th>${showVal?'<th class="num">Nilai |Selisih|</th>':''}<th>Catatan Terakhir</th><th></th></tr></thead><tbody>
  ${rows.map(x=>{const h0=(x.history||[])[0]||{};const lastNote=(x.history||[]).find(h=>h.repeat_note);const open=r.open.has(key(x));
-  return `<tr><td>${escapeHTML(x.store_name||x.store_code)}</td><td class="track-name"><b>${escapeHTML(x.name)}</b></td><td>${escapeHTML(x.category||'—')}</td><td class="num"><span class="repeat-badge">${n(x.count)}×</span></td><td>${fmtDate(x.first_date)}</td><td>${fmtDate(x.last_date)}<br><small class="muted">PIC ${escapeHTML(h0.pic||'—')}</small></td><td class="num">${repeatSigned(x.net_qty)}</td>${showVal?`<td class="num">${rp(x.abs_value)}</td>`:''}<td>${lastNote?escapeHTML(lastNote.repeat_note):'<span class="muted">Belum ada</span>'}</td><td>${btn(open?'Tutup':'Riwayat','repeat-open','outline',{k:key(x)})}</td></tr>
+  return `<tr><td>${escapeHTML(x.store_name||x.store_code)}</td><td class="track-name"><b>${escapeHTML(x.name)}</b></td><td>${escapeHTML(x.category||'—')}</td><td class="num"><span class="repeat-badge">${n(x.count)}×</span></td><td>${fmtDate(x.first_date)}</td><td>${fmtDate(x.last_date)}<br><small class="muted">PIC ${escapeHTML(h0.pic||'—')}</small></td><td class="num">${repeatSigned(x.net_qty)}</td>${showVal?`<td class="num">${nilaiUlang(x)}</td>`:''}<td>${lastNote?escapeHTML(lastNote.repeat_note):'<span class="muted">Belum ada</span>'}</td><td>${btn(open?'Tutup':'Riwayat','repeat-open','outline',{k:key(x)})}</td></tr>
   ${open?`<tr class="repeat-row"><td colspan="${showVal?10:9}"><div class="repeat-box">${repeatHistHTML(x.history)}</div></td></tr>`:''}`}).join('')||`<tr><td colspan="${showVal?10:9}" class="empty">Belum ada item yang selisih berulang sesuai filter.</td></tr>`}
  </tbody></table></div>
  <div class="pager"><span class="small muted">${n(d.total_filtered?r.offset+1:0)}–${n(Math.min(r.offset+50,d.total_filtered))} dari ${n(d.total_filtered)} item</span><div class="row">${btn('← Sebelumnya','repeat-prev','outline')}${btn('Berikutnya →','repeat-next','outline')}</div></div>
@@ -3092,7 +3124,7 @@ async function exportCombined(items,opts={}){
  const lines=[];
  for(const it of items){
   const vals=await rpc('export',{p_cycle:it.id});
-  for(const x of vals)lines.push([it.no,it.store,it.date,it.type,x.NAME_VARIANT,x.CATEGORY,x.TEAM,x.SYSTEM_AT_START,x.DISPLAY,x.REJECT,x.RAK_UTAMA,x.RAK_CADANGAN,x.ACTUAL,x.ADJUSTMENT,x.UNIT_COST,x.REASON]);
+  for(const x of vals)lines.push([it.no,it.store,it.date,it.type,x.NAME_VARIANT,x.CATEGORY,x.TEAM,x.SYSTEM_AT_START,x.DISPLAY,x.REJECT,x.RAK_UTAMA,x.RAK_CADANGAN,x.ACTUAL,x.ADJUSTMENT,isAdmin()?x.UNIT_COST:'',x.REASON]);
  }
  if(!lines.length)throw Error('Tidak ada item untuk diekspor.');
  const text='﻿'+[KEYS_EXPORT,...lines].map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
@@ -3178,7 +3210,7 @@ async function showUpload(){
  live();$('#content').innerHTML=`<div class="card">
   <div class="card-head"><div><h3>Upload Inventory</h3><p class="muted small">File CSV mengganti inventory aktif toko. Inventory tidak dikunci: system qty SO yang sedang berjalan (COUNTING/RECOUNT) ikut diperbarui. SO yang sudah SUBMITTED dikunci.</p></div>
    ${canManage()?`<select class="input select" data-change="up-store">${storeOptions(state.store,false)}</select>`:`<span class="chip blue"><i></i>${escapeHTML(labelStore(state.store))}</span>`}</div>
-  <div class="note warning">Cost/HPP harus berasal dari sumber resmi agar Akurasi Nilai valid.</div>
+  ${isAdmin()?'<div class="note info">Nilai rupiah dihitung dari HPP di menu Nilai HPP, bukan dari kolom Cost di file ini.</div>':''}
   <label class="dropzone"><b>⬆ Pilih File CSV Inventory Summary</b><small>Name - Variant, Category, Ending. Pencocokan inventory menggunakan Nama Item. Kolom SKU di file tidak diperlukan. Cost dan Harga Retail opsional.</small><input type="file" id="fileInput" accept=".csv,text/csv" data-change="file-pick"/></label>
   <div id="fileInfo" class="small muted">Belum ada file dipilih.</div>
   <div id="retailPreview"></div>
@@ -3222,6 +3254,7 @@ ACT['up-conflicts-csv']=()=>{
  if(!upConflicts.length)return;
  const h=['Nama Item','Baris Awal','Baris Duplikat','Qty Awal','Qty Duplikat','Kategori Awal','Kategori Duplikat','HPP Awal','HPP Duplikat','Retail Awal','Retail Duplikat','Penyebab'];
  const data=upConflicts.map(c=>[c.name,c.firstLine,c.nextLine,c.firstQty,c.nextQty,c.firstCategory,c.nextCategory,c.firstCost,c.nextCost,c.firstRetail,c.nextRetail,c.reason]);
+ if(!isAdmin())for(const b of [h,...data])b.splice(7,4); // kolom HPP dan harga hanya untuk Master
  const csv='\uFEFF'+[h,...data].map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
  baSaveFile(csv,`KONFLIK_NAMA_ITEM_${iso(new Date())}.csv`,'text/csv;charset=utf-8');
 };
@@ -3240,9 +3273,9 @@ function renderRetailPreview(rows,check){
  const safeDedup=rows.deduplicated?`<div class="note info"><b>${n(rows.deduplicated)} baris duplikat stok 0 telah dirapikan otomatis.</b> Tidak ada stok yang dijumlahkan atau dikurangi. ${btn('⤓ Unduh daftar duplikat yang dirapikan','up-dedupe-csv','outline')}<p class="small">Contoh: ${escapeHTML(rows.dedupeDetails.slice(0,5).map(d=>d.name).join(', '))}${rows.deduplicated>5?' …':''}</p></div>`:'';
  const minus=rows.skippedNames?.length?`<div class="note warning"><b>${n(rows.skippedNames.length)} item stoknya minus di Moka, jadi tidak ikut di-upload dan tidak akan terbaca di SO.</b> Perbaiki stoknya di Moka lalu ekspor ulang.<p class="small">${escapeHTML(rows.skippedNames.slice(0,15).join(', '))}${rows.skippedNames.length>15?' …':''}</p></div>`:'';
  const lost=rows.lostCats?.length?`<div class="note warning"><b>${n(rows.lostCats.length)} kategori yang sekarang ada di aplikasi tidak ada di file ini.</b> Upload mengganti semua inventory toko, jadi kategori ini akan hilang dari pilihan jadwal SO. Pastikan ekspor Moka memakai semua kategori.<p class="small">${escapeHTML(rows.lostCats.slice(0,20).join(', '))}${rows.lostCats.length>20?' …':''}</p></div>`:'';
- box.innerHTML=`${lost}${minus}${safeDedup}<div class="db-grid"><div class="mini"><small>Total Item</small><b>${n(rows.length)}</b></div><div class="mini"><small>Kategori</small><b>${n(new Set(rows.map(x=>x.category).filter(c=>String(c||'').trim())).size)}</b></div><div class="mini"><small>Nama unik</small><b>${n(check?.total||rows.length)}</b></div><div class="mini"><small>Harga retail 0</small><b>${n(zero)}</b></div></div>
+ box.innerHTML=`${lost}${minus}${safeDedup}<div class="db-grid"><div class="mini"><small>Total Item</small><b>${n(rows.length)}</b></div><div class="mini"><small>Kategori</small><b>${n(new Set(rows.map(x=>x.category).filter(c=>String(c||'').trim())).size)}</b></div><div class="mini"><small>Nama unik</small><b>${n(check?.total||rows.length)}</b></div>${isAdmin()?`<div class="mini"><small>Harga retail 0</small><b>${n(zero)}</b></div>`:''}</div>
  <div class="note info">Pencocokan, cakupan, dan hasil SO menggunakan <b>Nama Item</b>. Pastikan nama produk konsisten antarpengunggahan.</div>
- <div class="tablewrap"><table><thead><tr><th>Nama Item</th><th>Category</th><th class="num">Ending</th><th class="num">Harga Retail</th></tr></thead><tbody>${rows.slice(0,80).map(x=>`<tr><td>${escapeHTML(x.name)}</td><td>${escapeHTML(x.category)}</td><td class="num">${n(x.ending)}</td><td class="num">${n(x.retail)}</td></tr>`).join('')}</tbody></table></div><p class="small muted">Menampilkan 80 baris pertama dari ${n(rows.length)} item.</p>`;
+ <div class="tablewrap"><table><thead><tr><th>Nama Item</th><th>Category</th><th class="num">Ending</th>${isAdmin()?'<th class="num">Harga Retail</th>':''}</tr></thead><tbody>${rows.slice(0,80).map(x=>`<tr><td>${escapeHTML(x.name)}</td><td>${escapeHTML(x.category)}</td><td class="num">${n(x.ending)}</td>${isAdmin()?`<td class="num">${n(x.retail)}</td>`:''}</tr>`).join('')}</tbody></table></div><p class="small muted">Menampilkan 80 baris pertama dari ${n(rows.length)} item.</p>`;
 }
 
 async function loadUploadHistory(){
@@ -3261,10 +3294,10 @@ async function loadUploadHistory(){
 state.hpp=null;
 let hppMap=new Map(),hppFile=null;
 const hppView={store:'',search:'',filter:'ALL',offset:0,total:0};
-function hppHapus(){state.hpp=null;hppMap=new Map();hppFile=null;Object.assign(hppView,{store:'',search:'',filter:'ALL',offset:0,total:0})}
+function hppHapus(){nilaiD={key:'',at:0,data:null,err:''};for(const k of [...awetCache.keys()])if(k.includes('hpp_dash|'))awetCache.delete(k);state.hpp=null;hppMap=new Map();hppFile=null;Object.assign(hppView,{store:'',search:'',filter:'ALL',offset:0,total:0})}
 const hppTutup=ex=>{if(ex?.code!=='42501')return false;hppHapus();$$('.hpp-tag').forEach(e=>e.remove());$$('.hpp-ada').forEach(e=>e.classList.remove('hpp-ada'));const b=$('#hppBox');if(b)b.innerHTML='';updateNav();return true};
 async function hppInit(){
- const me=state.me;if(!me||me.role==='store')return;
+ const me=state.me;if(!me||me.role!=='admin')return;
  try{const d=await silently(()=>rpc('hpp_status'));if(state.me!==me)return;state.hpp=d?.akses?d:null;if(state.hpp)updateNav()}
  catch(ex){if(!state.online&&ex.code)state.online=true}
 }
@@ -3280,7 +3313,7 @@ async function hppAmbil(names){
  for(let i=0;i<kurang.length;i+=10000){const part=kurang.slice(i,i+10000),d=await silently(()=>rpc('hpp_get',{p_names:part}));part.forEach(x=>map.set(x,d[x]??null))}
 }
 const hppMini=(cls,l,v,s='')=>`<div class="mini ${cls}"><small>${l}</small><b>${v}</b><span>${s}</span></div>`;
-const hppKet=t=>`<p class="small muted hpp-ket">🔒 Hanya terlihat oleh akun berizin HPP. Memakai HPP terbaru di menu Nilai HPP.${t?` <b>${n(t)} item selisih belum punya HPP</b>, jadi belum ikut dihitung.`:''}</p>`;
+const hppKet=t=>`<p class="small muted hpp-ket">🔒 Hanya terlihat oleh akun Master. Memakai HPP terbaru di menu Nilai HPP.${t?` <b>${n(t)} item selisih belum punya HPP</b>, jadi belum ikut dihitung.`:''}</p>`;
 let hppSeq=0;
 async function hppSO(id){
  if(!state.hpp)return;
@@ -3376,7 +3409,7 @@ CHG['hpp-file']=async el=>{
 };
 ACT['hpp-simpan']=async()=>{
  if(!hppFile)return;
- const d=await rpc('hpp_upload',{p_rows:hppFile.rows});hppMap=new Map();hppFile=null;
+ const d=await rpc('hpp_upload',{p_rows:hppFile.rows});hppMap=new Map();nilaiD.at=0;awetCache.clear();hppFile=null;
  toast(`HPP tersimpan: ${n(d.baru)} item baru, ${n(d.diperbarui)} diperbarui.`);await render();
 };
 
@@ -3398,7 +3431,7 @@ async function showAdmin(){
    <div class="toolbar"><select class="input select grow" id="newUser"><option value="">Pilih akun belum aktif</option>${unknown.map(x=>`<option value="${escapeHTML(x.id)}">${escapeHTML(x.email)}</option>`).join('')}</select><select class="input select" id="newRole"><option value="store">STORE</option><option value="spv">SPV</option><option value="admin">ADMIN</option></select><select class="input select" id="newStore"><option value="">Pilih toko (khusus Store)</option>${state.stores.map(s=>`<option value="${escapeHTML(s.code)}">${escapeHTML(s.name)}</option>`).join('')}</select><input class="input grow" id="newName" maxlength="80" placeholder="Nama lengkap (opsional)"/>${btn('Aktifkan User','activate-user','primary')}</div>
   </div>
   <div class="card"><div class="card-head"><h3>2. Akun Aktif</h3><span class="muted small">${n(users.length)} akun</span></div>
-   <div class="tablewrap"><table class="akun-tbl"><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}${hppList?'<th title="Boleh melihat dan mengunggah HPP">Izin HPP</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${g54StoreCell(x)}</td><td>${g54SpvCell(x)}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}${hppList?`<td>${(x.role==='admin'||x.role==='spv')&&(!off||hppList.includes(x.id))?`<label class="small"><input type="checkbox" data-change="hpp-izin" data-id="${escapeHTML(x.id)}" ${hppList.includes(x.id)?'checked':''}/> Lihat HPP</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
+   <div class="tablewrap"><table class="akun-tbl"><thead><tr><th>Nama</th><th>Email</th><th>Role</th><th>Toko</th><th>Area SPV</th>${apprList?'<th title="Boleh dipilih sebagai Approver Manager BA Grand SO">Approver Grand</th>':''}${hppList?'<th title="Khusus Master (Admin): boleh melihat semua nilai rupiah dan mengunggah HPP">Izin HPP</th>':''}<th>Status</th><th>Aksi</th></tr></thead><tbody>${users.map(x=>{const isMe=x.id===state.me?.id,off=x.active===false;return `<tr><td><div style="display:flex;gap:6px;align-items:center;min-width:260px"><input class="input" style="flex:1;min-width:0" id="uname-${escapeHTML(x.id)}" maxlength="80" value="${escapeHTML(x.full_name||'')}" placeholder="Isi nama"/><button class="btn outline sm" style="white-space:nowrap" data-act="save-user-name" data-id="${escapeHTML(x.id)}">Simpan</button></div></td><td class="mono small">${escapeHTML(x.email)}</td><td>${chip(x.role.toUpperCase(),x.role.toUpperCase())}</td><td>${g54StoreCell(x)}</td><td>${g54SpvCell(x)}</td>${apprList?`<td>${(x.role==='admin'||x.role==='spv')&&!off?`<label class="small"><input type="checkbox" data-change="g53-flag" data-id="${escapeHTML(x.id)}" ${apprMap.get(x.id)?'checked':''}/> Approver</label>`:'<span class="muted small">—</span>'}</td>`:''}${hppList?`<td>${x.role==='admin'&&(!off||hppList.includes(x.id))?`<label class="small"><input type="checkbox" data-change="hpp-izin" data-id="${escapeHTML(x.id)}" ${hppList.includes(x.id)?'checked':''}/> Lihat HPP</label>`:'<span class="muted small">—</span>'}</td>`:''}<td><span class="small" style="font-weight:700;color:${off?'#9a3412':'#047857'}">${off?'Nonaktif':'Aktif'}</span></td>
     <td>${isMe?'<span class="muted small">Akun Anda</span>':`<div style="display:flex;gap:6px;flex-wrap:wrap;min-width:250px">
       ${g54Available&&!off?`<button class="btn outline sm" data-act="g54-access" data-id="${escapeHTML(x.id)}">Ubah toko/role</button>`:''}
       <button class="btn outline sm" data-act="admin-pass" data-id="${escapeHTML(x.id)}" data-email="${escapeHTML(x.email)}" data-name="${escapeHTML(x.name||'')}">Ubah password</button>
@@ -3879,7 +3912,7 @@ function accHTML(a,d){
  const head=(f,l,val,sub)=>`<div class="acc-num" data-acc="${f}"><small>${l}</small><b class="${accCls(val)}">${PA(val)}</b><span>${sub}</span></div>`;
  return `<section class="acc" aria-label="Akurasi Grand SO"><div class="acc-main"><div class="acc-two">${head('sku',L_SKU,p,`<span class="acc-sub">${subSku(x.tally,x.dinilai)}</span>`)}${head('qty',L_QTY,x.qty,tunggu)}</div>
    <span>${live?'<span class="acc-live"><i></i>Live</span> ':''}${x.dinilai?'Dari item yang sudah selesai dihitung semua timnya.':'Muncul setelah ada item yang selesai dihitung semua timnya.'} ${live?'Diperbarui':'Data'} ${new Date(a.at).toLocaleTimeString('id-ID')}</span>${a.version===69&&canManage()?SQL76_NOTE:''}${a.version<69&&canManage()?'<div class="note warning small">by QTY per tim dan untuk akun toko aktif setelah SQL <b>202612290069_akurasi_sku_qty.sql</b> dijalankan.</div>':''}</div>
-  <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.nilai==null?'':cell('Akurasi Nilai',PA(x.nilai),'berdasarkan HPP')}</div></section>`;
+  <div class="acc-cells">${cell('Selisih',n(x.selisih),x.kurang==null?'lihat itemnya':`${n(x.kurang)} kurang · ${n(x.lebih)} lebih`,'SELISIH')}${cell('Menunggu tim lain',n(x.tunggu),wait||'belum ikut dinilai','TUNGGU')}${x.nilai==null||!isAdmin()?'':cell('Akurasi Nilai',PA(x.nilai),'berdasarkan HPP')}</div></section>`;
 }
 let covLive=null; // {cid,timer,sig}
 function covLiveStop(){if(covLive){clearInterval(covLive.timer);covLive=null}}
@@ -5040,9 +5073,9 @@ function baAcc(s){
 }
 // Jenis SO untuk judul BA: dari daftar BA, atau dari isinya bila daftarnya belum memuat jenis.
 const baJenis=(h,grand)=>((baState().all||[]).find(x=>x.id===h.id)?.so_type||(grand?'GRAND':'PARTIAL'))==='GRAND'?'GRAND':'PARTIAL';
-// v86: satu angka saja. Bila Cost inventory kosong padahal ada selisih, nilainya memang tidak diketahui, jadi ditulis "—", bukan Rp 0.
-// Akun berizin HPP melihat nilai HPP sebagai gantinya di layar; cetakan dan file tetap tanpa HPP.
-const baRp=(s,k,full)=>{const v=!Number(s.missing_value)&&!Number(s.surplus_value)&&Number(s.variance_count)?'—':rp(s[k]);return full?v:`<span class="ba-rp" data-k="${k}">${v}</span>`};
+// v099: nilai rupiah BA hanya ada di layar akun Master (diisi hppBA dari HPP). Cetakan, HTML, dan CSV BA tidak memuat rupiah.
+const baRp=k=>`<span class="ba-rp" data-k="${k}">—</span>`;
+const baNilai=full=>full||!isAdmin()||!state.hpp?'':`<tr class="no-print"><td>Nilai kekurangan</td><td class="num">${baRp('missing_value')}</td><td>Nilai kelebihan</td><td class="num">${baRp('surplus_value')}</td></tr>`;
 function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo.png'){
  const ac=baAcc(s);
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
@@ -5056,7 +5089,7 @@ function baArticle(h,s,lines,total,full,editReasons=false,grand=false,logo='logo
    <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
    <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
-   <tr><td>Nilai kekurangan</td><td class="num">${baRp(s,'missing_value',full)}</td><td>Nilai kelebihan</td><td class="num">${baRp(s,'surplus_value',full)}</td></tr>
+   ${baNilai(full)}
   </tbody></table>
   ${total?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung pada Grand SO (${n(lines.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas). Daftar ini menjadi acuan stok secara keseluruhan`:'Daftar item selisih'}${!full&&lines.length<total?` (menampilkan ${n(lines.length)} dari ${n(total)} item, urut selisih terbesar; unduh untuk daftar lengkap)`:''}:</p>
   <div class="tablewrap ba-lines"><table><colgroup><col style="width:34%"/><col style="width:9%"/><col style="width:9%"/><col style="width:7%"/><col style="width:41%"/></colgroup><thead><tr><th>Nama item</th><th class="num">System</th><th class="num">Actual</th><th class="num">Selisih</th><th>Alasan</th></tr></thead><tbody>
@@ -5243,7 +5276,7 @@ function baGabungHTML(g,logo,full,baris=g.rows){
    <tr><td>Item selisih</td><td class="num">${n(s.variance_count)}</td><td><b>Akurasi by SKU</b></td><td class="num">${ac.sku}</td></tr>
    <tr><td>Stok sistem</td><td class="num">${ac.sys}</td><td>Selisih qty${ac.rinci}</td><td class="num">${ac.abs}</td></tr>
    <tr><td>Net selisih qty</td><td class="num">${signed(s.net_qty)}</td><td><b>Akurasi by QTY</b></td><td class="num">${ac.qty}</td></tr>
-   <tr><td>Nilai kekurangan</td><td class="num">${baRp(s,'missing_value',full)}</td><td>Nilai kelebihan</td><td class="num">${baRp(s,'surplus_value',full)}</td></tr></tbody></table>
+   ${baNilai(full)}</tbody></table>
   ${g.banyak&&grand?`<p class="ba-text">${n(g.banyak)} item dihitung di lebih dari satu jadwal. Hitungannya dijumlahkan menjadi satu baris.${g.dobel?` Stok sistem ${n(g.dobel)} item tercatat penuh di beberapa BA; di sini dihitung satu kali.`:''}</p>`:''}
   ${rows.length?`<p class="ba-text">${grand?`Daftar seluruh item yang dihitung (${n(rows.length)} item: ${n(s.variance_count)} selisih, ${n(s.tally_count)} sesuai sistem; item selisih di urutan atas):`:`Daftar item selisih (${n(rows.length)} baris):`}</p>
   ${full?'':'<div id="baGabAlat" class="no-print"></div>'}
@@ -5646,7 +5679,7 @@ async function showSummary(){
   <div class="row">${chip(d.status)}${d.archived?chip('APPROVED','Detail di arsip'):''}</div></div>
   <div class="sum-meta small muted">Mulai ${fmtDT(d.started_at)} · Submit ${fmtDT(d.submitted_at)} · Approve ${fmtDT(d.approved_at)}${d.approved_by?` oleh ${escapeHTML(d.approved_by)}`:''}</div></div>
  <div class="mini-row">${mini('','Total Item',n(s.total_skus),'item dalam SO')}${mini('g','Tally',n(s.tally),'sesuai sistem')}${mini('o','Selisih',n(s.variance),'item selisih')}${mini('g',L_SKU,PA(acc),`<span class="acc-sub">${subSku(Number(s.tally)||0,done)}</span>`)}${mini('g',L_QTY,accQHTML(id),accSHTML(id))}${!d.archived&&Number(s.incomplete)?mini('a','Belum Lengkap',n(s.incomplete),'posisi belum lengkap'):''}</div>
- ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}${mini('','Nilai Sistem',rp(s.sys_value),'')}${mini('r','Kurang',rp(s.missing_value),'nilai')}${mini('g','Lebih',rp(s.surplus_value),'nilai')}</div>`:''}
+ ${mgr?`<div class="mini-row">${mini('','Qty Sistem',n(s.sys_qty),'saat SO')}${mini('o','|Selisih| Qty',n(s.abs_qty_diff),'net '+signed(s.net_qty_diff))}</div>`:''}
  <div id="acc69"></div><div id="hppBox"></div>${driveCard}
  <div id="arcBox"></div>
  ${mgr&&!d.archived&&['SUBMITTED','APPROVED'].includes(d.status)?`<div class="row">${btn('Buka detail Validasi','val-open','outline',{id:d.cycle_id,store:d.store_code})}</div>`:''}`;
