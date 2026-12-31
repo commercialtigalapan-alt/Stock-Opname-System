@@ -2,7 +2,7 @@ import {createClient} from './supabase.js?v=2.121.0'; // v83: ikut di situs send
 import {SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY} from './config.js';
 // v50: versi aplikasi. Saat deploy, GitHub Actions menulis site/version.json dari nilai ini
 // dan menyamakan ?v= di index.html, jadi cukup ubah di satu tempat.
-export const APP_VERSION='20261231-v100';
+export const APP_VERSION='20261231-v102';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 const root=document.querySelector('#root');
@@ -2008,7 +2008,7 @@ function drawCountRows(){
  const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`;
 }
 CHG['c-chk']=el=>{const c=state.count;el.checked?c.sel.add(el.value):c.sel.delete(el.value);const lbl=$('#cSelCount');if(lbl)lbl.textContent=`${c.sel.size} dipilih`};
-ACT['c-all']=async()=>{state.count.sel=new Set(byTypeTab('count',state.count.rows).map(r=>r.id));drawCountRows()};
+ACT['c-all']=async()=>{const q=(state.count.listQ||'').trim().toLowerCase();state.count.sel=new Set(byTypeTab('count',state.count.rows).filter(r=>!q||(r.no+' '+r.store_name).toLowerCase().includes(q)).map(r=>r.id));drawCountRows()};
 ACT['c-none']=async()=>{state.count.sel=new Set();drawCountRows()};
 ACT['c-bulk-del']=async()=>{
  const ids=[...state.count.sel];if(!ids.length)throw Error('Pilih SO terlebih dahulu.');
@@ -4967,7 +4967,7 @@ const BA_MATCH={ALL:()=>true,REVALIDATION:x=>!!x.revalidating_at,WAIT_SPV:x=>!x.
 const BA_LABEL=[['ALL','Semua'],['REVALIDATION','Revalidasi'],['WAIT_SPV','Menunggu SPV'],['WAIT_MGR','Menunggu Manager'],['WAIT_ADJ','Belum di-adjust'],['ADJUSTED','Sudah di-adjust'],['NOT_EXPORTED','Belum diekspor']];
 const baState=()=>state.ba||(state.ba={status:'ALL',store:'ALL',open:null,all:[]});
 const baFiltered=b=>(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store)&&(!b.hasMeta||soTypeOf(x)===typeTabs().ba));
-// v100: Master (Admin) boleh menyetujui semua BA; approver Grand yang ditugaskan tetap bisa menyetujui BA-nya.
+// v101: Master (Admin) boleh menyetujui semua BA, termasuk yang ia tanda tangani sendiri sebagai SPV; approver Grand yang ditugaskan tetap bisa menyetujui BA-nya.
 const baCanMgr=x=>state.me.role==='admin'||(!!x.approver&&x.approver===state.me.id);
 async function baMgrSign(ids){
  if(state.me.role==='admin'){
@@ -4975,7 +4975,7 @@ async function baMgrSign(ids){
   catch(ex){
    if(!rpcMissing(ex,'ba_master_sign'))throw ex;state.online=true;
    const lain=(baState().all||[]).filter(x=>ids.includes(x.id)&&x.approver&&x.approver!==state.me.id);
-   if(lain.length)throw Error(`${n(lain.length)} BA ditugaskan ke approver lain (${[...new Set(lain.map(x=>x.approver_name||'approver'))].join(', ')}). Jalankan SQL 100 di Supabase agar Master bisa menyetujuinya.`);
+   if(lain.length)throw Error(`${n(lain.length)} BA ditugaskan ke approver lain (${[...new Set(lain.map(x=>x.approver_name||'approver'))].join(', ')}). Jalankan SQL 101 di Supabase agar Master bisa menyetujuinya.`);
   }
  }
  return baState().hasMeta?rpc('ba_mgr_sign',{p_bas:ids}):rpc('ba_sign_bulk',{p_bas:ids,p_level:'MGR'});
@@ -4983,8 +4983,7 @@ async function baMgrSign(ids){
 // Alasan tombol Setujui Manager belum ada, supaya tidak perlu ditebak.
 function baMgrKet(x,h){
  if(h.mgr_at||h.adj_at||state.me.role!=='admin')return '';
- if(!h.spv_at)return 'BA ini belum bisa disetujui Manager karena SPV belum tanda tangan. Sebaiknya SPV toko yang tanda tangan: bila Anda yang tanda tangan sebagai SPV, persetujuan Manager harus dari akun lain.';
- if(x?.spv_by&&x.spv_by===state.me.id)return 'Akun Anda sudah tanda tangan sebagai SPV di BA ini, jadi persetujuan Manager harus dari akun Master lain atau approver yang ditugaskan.';
+ if(!h.spv_at)return 'BA ini belum bisa disetujui Manager karena SPV belum tanda tangan. SPV toko atau Anda sebagai Master bisa menekan Tanda tangan SPV, lalu Setujui Manager.';
  return '';
 }
 const fmtDT=t=>t?new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Makassar'})+' WITA':'—';
@@ -5020,8 +5019,9 @@ async function showBA(){
  }
  if(!segar){b.hasMeta=!!meta;b.at=Date.now()}
  b.all=all;b.sel=b.sel||new Set();
- for(const id of [...b.sel])if(!all.some(x=>x.id===id))b.sel.delete(id);
- const rows=baFiltered(b);
+ const rows=baFiltered(b),tampil=new Set(rows.map(x=>x.id));
+ // v102: hanya BA yang tampil yang boleh terpilih. Centang dari toko atau status sebelumnya dilepas agar tidak ikut diproses.
+ for(const id of [...b.sel])if(!tampil.has(id))b.sel.delete(id);
  const picked=all.filter(x=>b.sel.has(x.id));
  const useSel=picked.length>0;
  // Aksi hanya berlaku untuk BA yang dicentang. Tanpa pilihan, semua tombol aksi nonaktif.
@@ -5029,7 +5029,7 @@ async function showBA(){
  const role=state.me.role;
  const canSpv=role==='spv'||role==='admin',canMgr=role==='admin'||all.some(x=>x.approver===state.me.id);
  const cSpv=scope.filter(x=>!x.spv_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&!x.g53hidden).length;
- const cMgr=scope.filter(x=>x.spv_at&&!x.mgr_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&x.spv_by!==state.me.id&&baCanMgr(x)).length;
+ const cMgr=scope.filter(x=>x.spv_at&&!x.mgr_at&&!x.revalidating_at&&x.so_status==='APPROVED'&&(state.me.role==='admin'||x.spv_by!==state.me.id)&&baCanMgr(x)).length;
  const cnt={html:scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED').length,csv:scope.filter(x=>x.mgr_at).length,mark:scope.filter(x=>x.mgr_at&&!x.adj_at).length,clean:picked.filter(x=>x.exported_at).length,unmark:picked.filter(x=>x.adj_at).length};
  const stores=[...new Map(all.map(x=>[x.store_code,x.store_name])).entries()];
  const tabRows=(b.all||[]).filter(x=>(BA_MATCH[b.status]||BA_MATCH.ALL)(x)&&(b.store==='ALL'||x.store_code===b.store));
@@ -5138,7 +5138,7 @@ async function loadBADetail(){
  const active=h.so_status==='APPROVED'&&!pending;
  const canSpv=active&&!h.spv_at&&(role==='spv'||role==='admin')&&!hiddenRow;
  const canEditReason=canSpv&&!h.exported_at;
- const canMgr=active&&!h.mgr_at&&!!h.spv_at&&row?.spv_by!==state.me.id&&baCanMgr(h),mgrKet=active?baMgrKet(row,h):'';
+ const canMgr=active&&!h.mgr_at&&!!h.spv_at&&(role==='admin'||row?.spv_by!==state.me.id)&&baCanMgr(h),mgrKet=active?baMgrKet(row,h):'';
  const rvBtn=role==='spv'||role==='admin'?rvHTML({...h,id:h.id,g53hidden:hiddenRow,revalidating_at:pending,cycle_archived_at:review.cycle_archived,cycle_exported_at:review.cycle_exported},true):'';
  const history=review.history||[];
  const stamp=(at,name,empty)=>at?`<b>${escapeHTML(name||'')}</b><small>Ditandatangani secara elektronik · ${fmtDT(at)}</small>`:`<i class="muted">${empty}</i>`;
@@ -5471,8 +5471,8 @@ ACT['ba-run']=async el=>{
   await baIsiCsv(cntSafeBA(scope).map(x=>x.id));return;
  }else if(k==='sign-spv'||k==='sign-mgr'){
   const lv=k==='sign-spv'?'SPV':'MGR';
-  const ids=scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED'&&(lv==='SPV'?!x.spv_at:(x.spv_at&&!x.mgr_at&&x.spv_by!==state.me.id&&baCanMgr(x)))).map(x=>x.id);
-  if(!ids.length)return toast(lv==='MGR'?'Tidak ada BA yang bisa Anda setujui. BA harus sudah ditandatangani SPV (oleh akun lain) dan belum disetujui.':'Tidak ada BA yang bisa ditandatangani pada cakupan ini.',true);
+  const ids=scope.filter(x=>!x.revalidating_at&&x.so_status==='APPROVED'&&(lv==='SPV'?!x.spv_at:(x.spv_at&&!x.mgr_at&&(state.me.role==='admin'||x.spv_by!==state.me.id)&&baCanMgr(x)))).map(x=>x.id);
+  if(!ids.length)return toast(lv==='MGR'?'Tidak ada BA yang bisa Anda setujui. BA harus sudah ditandatangani SPV dan belum disetujui.':'Tidak ada BA yang bisa ditandatangani pada cakupan ini.',true);
   if(!confirm(`${lv==='SPV'?'Tanda tangani':'Setujui'} ${n(ids.length)} BA sebagai ${lv==='SPV'?'SPV':'Manager'}? Nama dan waktu Anda akan tercatat.`))return;
   const r=lv==='MGR'?await baMgrSign(ids):await rpc('ba_sign_bulk',{p_bas:ids,p_level:lv});
   toast(`${n(r.done)} BA ${lv==='SPV'?'ditandatangani SPV':'disetujui Manager'}${r.skipped?` (${n(r.skipped)} dilewati${r.reasons?.[0]?': '+r.reasons[0]:''})`:''}.`,!r.done);
@@ -5498,7 +5498,7 @@ CHG['ba-pick-all']=async el=>{const b=baState();b.sel=b.sel||new Set();baFiltere
 CHG['ba-store']=async el=>{const b=baState();b.store=el.value;await baLukis()};
 
 ACT['ba-create']=async el=>{const r=await rpc('ba_create',{p_cycle:el.dataset.id});if(state.validation.baCycle!==el.dataset.id)toast(r.existed?`BA sudah ada: ${r.ba_no}`:'BA dibuat. Nomornya tertera di BA ini.');const b=baState();b.open=r.id;state.validation.open=false;state.page='ba';await render()};
-ACT['ba-sign']=async el=>{await baFlushReasons();const lv=el.dataset.level;if(!confirm(lv==='SPV'?`Tanda tangani BA ini sebagai SPV? Nama dan waktu Anda akan tercatat.${state.me.role==='admin'?'\n\nSetelah ini akun Anda tidak bisa menyetujui BA yang sama sebagai Manager.':''}`:'Setujui BA ini sebagai Manager? Nama dan waktu Anda akan tercatat.'))return;if(lv==='MGR'){const r=await baMgrSign([el.dataset.id]);if(!r.done)throw Error('BA tidak bisa disetujui: '+((r.reasons||[])[0]||'sudah disetujui atau belum ditandatangani SPV.'))}else await rpc('ba_sign',{p_ba:el.dataset.id,p_level:lv});toast('BA berhasil ditandatangani.');await render()};
+ACT['ba-sign']=async el=>{await baFlushReasons();const lv=el.dataset.level;if(!confirm(lv==='SPV'?`Tanda tangani BA ini sebagai SPV? Nama dan waktu Anda akan tercatat.`:'Setujui BA ini sebagai Manager? Nama dan waktu Anda akan tercatat.'))return;if(lv==='MGR'){const r=await baMgrSign([el.dataset.id]);if(!r.done)throw Error('BA tidak bisa disetujui: '+((r.reasons||[])[0]||'sudah disetujui atau belum ditandatangani SPV.'))}else await rpc('ba_sign',{p_ba:el.dataset.id,p_level:lv});toast('BA berhasil ditandatangani.');await render()};
 CHG['ba-adj']=async el=>{await rpc('ba_adjust',{p_ba:el.dataset.id,p_done:el.checked});toast(el.checked?'BA ditandai sudah di-adjust.':'Tanda adjust dibatalkan.');await render()};
 
 // ===== Ganti password (akun sendiri) dan kirim link reset (Admin) =====
