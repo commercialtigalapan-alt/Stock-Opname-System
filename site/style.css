@@ -2764,3 +2764,8 @@ body{background:radial-gradient(900px 420px at 100% -80px,rgba(40,215,229,.16),t
  .toko-baris .pos-maju{grid-column:1/-1;grid-row:2}
  .toko-nilai{grid-column:1/-1;grid-row:3;justify-content:start;text-align:left;display:flex;flex-wrap:wrap}
 }
+
+/* v103: Reason untuk Partial SO, sakelar isi Partial di Cakupan */
+@media(min-width:761px){#countTable.ada-alasan col.c-item{width:27%}#countTable.ada-alasan col.c-pos{width:9.5%}#countTable.ada-alasan col.c-total{width:7%}#countTable.ada-alasan col.c-status{width:9%}#countTable.ada-alasan col.c-reason{width:19%}}
+@media(max-width:760px){#countTable td.rs-cell{grid-column:1/-1}#countTable td.rs-cell::before{content:'Reason';display:block;margin-bottom:3px;font-size:12px;font-weight:600;color:var(--muted)}#countTable td.rs-cell .noteval{min-width:0;max-width:none}}
+.sub-tabs .type-tab{font-size:13px;font-weight:600}.sub-tabs .type-tab.partial.on{background:#fff;color:#3d34b4;box-shadow:0 1px 3px rgba(29,27,58,.14)}
